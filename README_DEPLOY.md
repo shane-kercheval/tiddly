@@ -10,8 +10,8 @@ Deploy Tiddly services to Railway using Docker.
 | **content-mcp** | Content MCP server (bookmarks/notes) | Railpack |
 | **prompts-mcp** | Prompt MCP server (prompts capability) | Railpack |
 | **frontend** | React SPA | Railpack |
-| **ai-usage-flush** | Hourly cron that flushes Redis AI cost buckets into `ai_usage` | `Dockerfile.api` |
-| **cleanup** | Daily cron: tier-based history retention + soft-delete expiry + orphan-history sweep | `Dockerfile.api` |
+| **ai-usage-flush** | Hourly cron that flushes Redis AI cost buckets for existing users into `ai_usage` (dropping buckets whose `user_id` has no row in `users`, such as deleted accounts or rolled-back user creation) | `Dockerfile.api` |
+| **cleanup** | Daily cron: tier-based history retention + soft-delete expiry + orphan-history sweep + tombstone expiry + orphaned `ai_usage` sweep | `Dockerfile.api` |
 | **orphan-relationships** | Daily cron: detects (and optionally deletes) rows in `content_relationships` whose source/target entity no longer exists. **Deferred — documented for future deploy but not running in production** ([KAN-67](https://tiddly.atlassian.net/browse/KAN-67); see `docs/architecture.md` §9) | `Dockerfile.api` |
 | **Postgres** | PostgreSQL database | (managed by Railway) |
 | **Redis** | Rate limiting and auth cache | (managed by Railway) |
@@ -144,7 +144,7 @@ Click on each service → **Settings** tab → Configure as follows:
 
 #### AI Usage Flush Service (Cron)
 
-Hourly job that flushes Redis AI-cost buckets into the `ai_usage` Postgres table. Runs as a regular Railway service with a cron schedule attached — Railway does not have a separate "Cron Job" service type. Runs independently of the API so its failure mode is isolated.
+Hourly job that flushes Redis AI-cost buckets into the `ai_usage` Postgres table (skipping and dropping buckets whose `user_id` has no row in `users`, such as deleted accounts or rolled-back user creation). Runs as a regular Railway service with a cron schedule attached — Railway does not have a separate "Cron Job" service type. Runs independently of the API so its failure mode is isolated.
 
 **Settings → Source:**
 - Rename service to `ai-usage-flush`
@@ -176,7 +176,7 @@ Hourly job that flushes Redis AI-cost buckets into the `ai_usage` Postgres table
 
 #### Cleanup Service (Cron)
 
-Daily job that enforces tier-based history retention (`content_history`), permanently deletes soft-deleted items older than 30 days, and sweeps orphan `content_history` rows whose entity was hard-deleted. DB-only — does not need Redis.
+Daily job that enforces tier-based history retention (`content_history`), permanently deletes soft-deleted items older than 30 days, sweeps orphan `content_history` rows whose entity was hard-deleted, sweeps `deleted_identities` tombstones older than 30 days, and sweeps orphaned `ai_usage` rows whose `user_id` has no row in `users` (deleted accounts or rolled-back user creation). DB-only — does not need Redis.
 
 **Settings → Source:**
 - Rename service to `cleanup`
@@ -481,7 +481,7 @@ Do not skip this — an unbounded platform key is the single largest cost-exposu
 
 #### 8b. Analytics reader role (optional, recommended)
 
-Create a separate read-only Postgres login scoped to the `ai_usage_analytics` view. The view replaces `user_id` with a pseudonymized `user_hash` (SHA-256) and exposes only cost/usage fields — no content tables, no auth tables, not even the base `ai_usage` table. Run this **manually** via Railway's database shell. Do NOT put credentials in migrations or source control.
+Create a separate read-only Postgres login scoped to the `ai_usage_analytics` view. The view replaces `user_id` with a pseudonymized `user_hash` (SHA-256) and exposes only cost/usage fields — no content tables, no auth tables, not even the base `ai_usage` table. Because the view reads `ai_usage` live, past cost totals can decrease when an account is deleted and when the daily cleanup sweep first removes older rows whose `user_id` has no row in `users` (deleted accounts or rolled-back user creation). Run this **manually** via Railway's database shell. Do NOT put credentials in migrations or source control.
 
 ```sql
 -- Create the role with a strong, randomly generated password
@@ -516,8 +516,8 @@ The `ai_usage_analytics` view and the `pgcrypto` extension it depends on are cre
 5. **AI Usage Flush cron:** Railway dashboard → `ai-usage-flush` service → **Deployments** tab. Verify at least one run has occurred at `:30` past the hour. One of three log outputs is expected:
    - `ai_usage_flush: no keys found` — Redis has no `ai_stats:*` keys at all (no AI traffic yet)
    - `ai_usage_flush: no completed hourly buckets to flush` — keys exist but only for the current hour (the flush intentionally excludes in-flight hours)
-   - `ai_usage_flush: complete` — buckets were flushed, logged with `keys_processed` and `total_cost_flushed`
-6. **Cleanup cron:** Railway dashboard → `cleanup` service → **Deployments** tab. After the first `0 3 * * *` UTC run, logs start with `Starting cleanup task` and end with `Cleanup complete: {...}` containing `soft_deleted_expired`, `expired_deleted`, `orphaned_deleted`. Any exceptions are surfaced via Railway's deployment failure indicator.
+   - `ai_usage_flush: complete` — buckets were processed, logged with `keys_processed`, `keys_skipped_missing_user`, and `total_cost_flushed`
+6. **Cleanup cron:** Railway dashboard → `cleanup` service → **Deployments** tab. After the first `0 3 * * *` UTC run, logs start with `Starting cleanup task` and end with `Cleanup complete: {...}` containing `soft_deleted_expired`, `expired_deleted`, `orphaned_deleted`, `tombstones_deleted`, `orphaned_ai_usage_deleted`. Any exceptions are surfaced via Railway's deployment failure indicator.
 7. **Orphan Relationships cron** *(skip — deferred, not deployed; applies only once KAN-67 deploys it)*: Railway dashboard → `orphan-relationships` service → **Deployments** tab. After the first `0 4 * * *` UTC run, logs start with `Starting orphan relationship cleanup (delete=...)` and end with `Orphan relationship cleanup complete: {...}` containing `orphaned_source`, `orphaned_target`, `total_deleted`. Expect all zeros on a healthy system. **Before switching to `--delete`:** confirm `orphaned_source + orphaned_target = 0` for at least one scheduled run in report-only mode.
 8. **AI endpoints** (requires a session token — PATs are blocked on these surfaces):
    ```bash

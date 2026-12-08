@@ -4,13 +4,39 @@ delete-user path (called by the Clerk webhook handler). The deep per-table
 cascade behavior is covered by test_user_cascade.py; these tests cover the
 service semantics wrapped around it: tombstones, idempotency, scaling.
 """
+from collections.abc import Sized
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal
+from uuid import UUID
+
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
+from models.ai_usage import AiUsage
 from models.bookmark import Bookmark
 from models.deleted_identity import DeletedIdentity
 from models.user import User
 from services.user_service import delete_user_by_external_auth_id
+
+
+def _make_ai_usage(
+    user_id: UUID,
+    *,
+    hours_ago: int = 1,
+    total_cost: Decimal | None = Decimal("0.001"),
+) -> AiUsage:
+    bucket_start = datetime.now(UTC).replace(
+        minute=0, second=0, microsecond=0,
+    ) - timedelta(hours=hours_ago)
+    return AiUsage(
+        bucket_start=bucket_start,
+        user_id=user_id,
+        use_case="suggestions",
+        model="openai/gpt-6-luna",
+        key_source="platform",
+        request_count=2,
+        total_cost=total_cost,
+    )
 
 
 async def _make_user(
@@ -101,6 +127,37 @@ async def test__other_users_unaffected(db_session: AsyncSession) -> None:
     assert len(bookmarks.scalars().all()) == 1
 
 
+async def test__existing_user__deletes_ai_usage_and_leaves_other_users_intact(
+    db_session: AsyncSession,
+) -> None:
+    """Deleting a user removes their ai_usage rows without touching another user's."""
+    victim = await _make_user(db_session, external_auth_id="user_svc_ai_victim")
+    bystander = await _make_user(db_session, external_auth_id="user_svc_ai_bystander")
+    victim_id = victim.id
+    bystander_id = bystander.id
+
+    db_session.add_all([
+        _make_ai_usage(victim_id, hours_ago=1, total_cost=Decimal("0.005")),
+        _make_ai_usage(victim_id, hours_ago=2, total_cost=None),
+        _make_ai_usage(bystander_id, hours_ago=1, total_cost=Decimal("0.003")),
+        _make_ai_usage(bystander_id, hours_ago=2, total_cost=Decimal("0.004")),
+    ])
+    await db_session.flush()
+
+    result = await delete_user_by_external_auth_id(db_session, "user_svc_ai_victim")
+    assert result.deleted is True
+
+    victim_usage = (await db_session.execute(
+        select(AiUsage).where(AiUsage.user_id == victim_id),
+    )).scalars().all()
+    assert victim_usage == []
+
+    bystander_usage = (await db_session.execute(
+        select(AiUsage).where(AiUsage.user_id == bystander_id),
+    )).scalars().all()
+    assert len(bystander_usage) == 2
+
+
 async def test__deletion_resolves_restrict_edge__filter_group_referencing_tag(
     db_session: AsyncSession,
 ) -> None:
@@ -172,7 +229,7 @@ async def test__deletion_query_count_does_not_scale_with_account_size(
     from models.note import Note  # noqa: PLC0415
     from models.tag import Tag  # noqa: PLC0415
 
-    async def seed(external_auth_id: str, size: int) -> None:
+    async def seed(external_auth_id: str, size: int) -> UUID:
         user = await _make_user(db_session, external_auth_id=external_auth_id)
         tag = Tag(user_id=user.id, name=f"tag-{external_auth_id}")
         db_session.add(tag)
@@ -180,6 +237,7 @@ async def test__deletion_query_count_does_not_scale_with_account_size(
         for i in range(size):
             db_session.add(Bookmark(user_id=user.id, url=f"https://example.com/{i}"))
             db_session.add(Note(user_id=user.id, title=f"note-{i}"))
+            db_session.add(_make_ai_usage(user.id, hours_ago=i + 1))
             content_filter = ContentFilter(
                 user_id=user.id,
                 name=f"filter-{i}",
@@ -191,9 +249,10 @@ async def test__deletion_query_count_does_not_scale_with_account_size(
             group.tag_objects = [tag]
             db_session.add(group)
         await db_session.flush()
+        return user.id
 
-    await seed("user_small_account", 2)
-    await seed("user_large_account", 12)
+    small_user_id = await seed("user_small_account", 2)
+    large_user_id = await seed("user_large_account", 12)
     db_session.expunge_all()
 
     statements: list[str] = []
@@ -202,11 +261,14 @@ async def test__deletion_query_count_does_not_scale_with_account_size(
         conn: object,  # noqa: ARG001
         cursor: object,  # noqa: ARG001
         statement: str,
-        parameters: object,  # noqa: ARG001
+        parameters: object,
         context: object,  # noqa: ARG001
-        executemany: bool,  # noqa: ARG001
+        executemany: bool,
     ) -> None:
-        statements.append(statement)
+        if executemany and isinstance(parameters, Sized):
+            statements.extend([statement] * len(parameters))
+        else:
+            statements.append(statement)
 
     event.listen(async_engine.sync_engine, "after_cursor_execute", count_statement)
     try:
@@ -224,6 +286,10 @@ async def test__deletion_query_count_does_not_scale_with_account_size(
 
     assert small_count == large_count, (
         f"deletion issued {large_count} statements for the large account vs "
-        f"{small_count} for the small one — a heavy collection is being "
-        "ORM-loaded (passive_deletes removed?)"
+        f"{small_count} for the small one; a heavy collection is being "
+        "ORM-loaded or deleted per row (passive_deletes removed?)"
     )
+    remaining_usage = (await db_session.execute(
+        select(AiUsage).where(AiUsage.user_id.in_([small_user_id, large_user_id])),
+    )).scalars().all()
+    assert remaining_usage == []

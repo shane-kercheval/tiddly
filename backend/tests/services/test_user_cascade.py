@@ -5,10 +5,12 @@ This test verifies that when a user is deleted, ALL of their data is properly
 cascade-deleted at both the ORM and database levels.
 """
 from datetime import UTC, datetime
+from decimal import Decimal
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from models.ai_usage import AiUsage
 from models.api_token import ApiToken
 from models.bookmark import Bookmark
 from models.content_filter import ContentFilter
@@ -41,7 +43,7 @@ async def test__user_delete__cascades_to_all_user_data(
     - A content filter with a group referencing a tag (the filter_group_tags
       RESTRICT edge — the one FK a single-statement cascade can't resolve)
     - A content relationship
-    - Content history, API tokens, user settings
+    - Content history, API tokens, user settings, AI usage rows
 
     Then verifies the user, all data, and every junction entry are gone, and a
     tombstone was written.
@@ -197,6 +199,20 @@ async def test__user_delete__cascades_to_all_user_data(
     db_session.add(relationship)
     await db_session.flush()
     relationship_id = relationship.id
+
+    # AI usage bucket (no FK on user_id; deleted set-based by delete_user_by_external_auth_id)
+    ai_usage = AiUsage(
+        bucket_start=datetime.now(UTC).replace(minute=0, second=0, microsecond=0),
+        user_id=user_id,
+        use_case="suggestions",
+        model="openai/gpt-6-luna",
+        key_source="platform",
+        request_count=3,
+        total_cost=Decimal("0.002"),
+    )
+    db_session.add(ai_usage)
+    await db_session.flush()
+    ai_usage_id = ai_usage.id
 
     # ==========================================================================
     # Verify: All data exists before deletion
@@ -361,6 +377,12 @@ async def test__user_delete__cascades_to_all_user_data(
     # Content relationship should be gone
     result = await db_session.execute(
         select(ContentRelationship).where(ContentRelationship.id == relationship_id),
+    )
+    assert result.scalar_one_or_none() is None
+
+    # AI usage row should be gone
+    result = await db_session.execute(
+        select(AiUsage).where(AiUsage.id == ai_usage_id),
     )
     assert result.scalar_one_or_none() is None
 
