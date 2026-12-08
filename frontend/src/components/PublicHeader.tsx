@@ -1,11 +1,12 @@
 import { useState, useRef, useEffect, useCallback } from 'react'
-import { useLocation } from 'react-router-dom'
+import { useLocation, useSearchParams } from 'react-router-dom'
 import type { ReactNode } from 'react'
 import { useAuthStatus } from '../hooks/useAuthStatus'
 import { useAuthActions } from '../hooks/useAuthActions'
 import { isDevMode } from '../config'
 import { PrefetchLink } from './PrefetchLink'
 import { BookmarkIcon } from './icons'
+import { parseSafeReturnTo } from '../utils/returnTo'
 
 interface DropdownItem {
   label: string
@@ -25,17 +26,19 @@ const productItems: DropdownItem[] = [
  */
 function AuthButtons(): ReactNode {
   const { login } = useAuthActions()
+  const [searchParams] = useSearchParams()
+  const returnTo = parseSafeReturnTo(searchParams.get('returnTo'))
 
   return (
     <>
       <button
-        onClick={() => login({ mode: 'login' })}
+        onClick={() => login(returnTo ? { mode: 'login', returnTo } : { mode: 'login' })}
         className="rounded-lg px-4 py-1.5 text-sm font-medium text-gray-600 transition-colors hover:bg-gray-100 hover:text-gray-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-gray-900 focus-visible:ring-offset-2"
       >
         Log In
       </button>
       <button
-        onClick={() => login({ mode: 'signup' })}
+        onClick={() => login(returnTo ? { mode: 'signup', returnTo } : { mode: 'signup' })}
         className="rounded-lg bg-gray-900 px-5 py-1.5 text-sm font-medium text-white transition-all hover:bg-gray-700 hover:shadow-md focus:outline-none focus-visible:ring-2 focus-visible:ring-gray-900 focus-visible:ring-offset-2"
       >
         Sign Up

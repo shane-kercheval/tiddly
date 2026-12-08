@@ -4,8 +4,8 @@
  * (the seam hardcoded error: null) and got no test to catch it.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen } from '@testing-library/react'
-import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { render, screen, act } from '@testing-library/react'
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { ProtectedRoute } from './ProtectedRoute'
 import { useSessionExpiryStore } from '../stores/sessionExpiryStore'
 
@@ -31,13 +31,25 @@ function renderRoute(): void {
   )
 }
 
+function LandingProbe(): React.ReactElement {
+  const location = useLocation()
+  return (
+    <div>
+      <span>landing-page</span>
+      <span data-testid="landing-search">{location.search}</span>
+      <span data-testid="landing-hash">{location.hash}</span>
+    </div>
+  )
+}
+
 /** Full route tree so navigation-vs-stay is observable. */
 function AppTree(): React.ReactElement {
   return (
     <Routes>
-      <Route path="/" element={<div>landing-page</div>} />
+      <Route path="/" element={<LandingProbe />} />
       <Route element={<ProtectedRoute />}>
         <Route path="/app" element={<div>app-content</div>} />
+        <Route path="/app/settings/tokens" element={<div>tokens-page</div>} />
       </Route>
     </Routes>
   )
@@ -60,7 +72,7 @@ describe('ProtectedRoute', () => {
     }
   })
 
-  it('bounces a cold unauthenticated visit to the landing page', () => {
+  it('bounces a cold unauthenticated visit to the landing page with returnTo', () => {
     mockAuthStatus = { ...mockAuthStatus, isAuthenticated: false }
     render(
       <MemoryRouter initialEntries={['/app']}>
@@ -68,6 +80,21 @@ describe('ProtectedRoute', () => {
       </MemoryRouter>
     )
     expect(screen.getByText('landing-page')).toBeInTheDocument()
+    expect(screen.getByTestId('landing-search').textContent).toBe('?returnTo=%2Fapp')
+  })
+
+  it('encodes pathname, query string, and hash into returnTo on a cold unauthenticated visit', () => {
+    mockAuthStatus = { ...mockAuthStatus, isAuthenticated: false }
+    render(
+      <MemoryRouter initialEntries={['/app/settings/tokens?x=1#y']}>
+        <AppTree />
+      </MemoryRouter>
+    )
+    expect(screen.getByText('landing-page')).toBeInTheDocument()
+    expect(screen.getByTestId('landing-search').textContent).toBe(
+      '?returnTo=%2Fapp%2Fsettings%2Ftokens%3Fx%3D1%23y',
+    )
+    expect(screen.getByTestId('landing-hash').textContent).toBe('')
   })
 
   it('stays mounted and raises the expiry dialog when the session dies mid-use', () => {
@@ -92,22 +119,26 @@ describe('ProtectedRoute', () => {
     expect(useSessionExpiryStore.getState().expired).toBe(true)
   })
 
-  it('deliberate logout still navigates away instead of raising the dialog', () => {
+  it('deliberate logout still navigates away to plain / with no returnTo instead of raising the dialog', () => {
     const { rerender } = render(
-      <MemoryRouter initialEntries={['/app']}>
+      <MemoryRouter initialEntries={['/app/settings/tokens?x=1#y']}>
         <AppTree />
       </MemoryRouter>
     )
-    expect(screen.getByText('app-content')).toBeInTheDocument()
+    expect(screen.getByText('tokens-page')).toBeInTheDocument()
 
-    useSessionExpiryStore.getState().beginDeliberateLogout()
+    act(() => {
+      useSessionExpiryStore.getState().beginDeliberateLogout()
+    })
     mockAuthStatus = { ...mockAuthStatus, isAuthenticated: false }
     rerender(
-      <MemoryRouter initialEntries={['/app']}>
+      <MemoryRouter initialEntries={['/app/settings/tokens?x=1#y']}>
         <AppTree />
       </MemoryRouter>
     )
     expect(screen.getByText('landing-page')).toBeInTheDocument()
+    expect(screen.getByTestId('landing-search').textContent).toBe('')
+    expect(screen.getByTestId('landing-hash').textContent).toBe('')
     expect(useSessionExpiryStore.getState().expired).toBe(false)
   })
 

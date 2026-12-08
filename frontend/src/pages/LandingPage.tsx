@@ -1,8 +1,15 @@
+import { useEffect, useRef } from 'react'
 import { useAuthStatus } from '../hooks/useAuthStatus'
 import { useAuthActions } from '../hooks/useAuthActions'
-import { Navigate } from 'react-router-dom'
+import { Navigate, useSearchParams } from 'react-router-dom'
 import type { ReactNode } from 'react'
 import { isDevMode } from '../config'
+import {
+  DEFAULT_RETURN_TO,
+  getAutoOpenedReturnTo,
+  markAutoOpenedReturnTo,
+  parseSafeReturnTo,
+} from '../utils/returnTo'
 import { usePageTitle } from '../hooks/usePageTitle'
 import { Footer } from '../components/Footer'
 import { AnimationCarousel } from '../components/AnimationCarousel'
@@ -403,22 +410,43 @@ function LandingContent({
  * signed-in users into the app, and offers signup to everyone else.
  */
 function ProductionLandingPage(): ReactNode {
-  const { isAuthenticated, isLoading } = useAuthStatus()
+  const { isAuthenticated, isLoading, error } = useAuthStatus()
   const { login } = useAuthActions()
+  const [searchParams] = useSearchParams()
+  const safeReturnTo = parseSafeReturnTo(searchParams.get('returnTo'))
+  const autoOpenedForRef = useRef<string | null>(null)
   usePageTitle(undefined)
+
+  useEffect(() => {
+    if (isLoading || isAuthenticated || error || !safeReturnTo) {
+      return
+    }
+    // Skip when this tab already auto-opened for the same target so a returning
+    // OAuth redirect or Back navigation does not reopen the modal over Clerk's flow.
+    if (
+      autoOpenedForRef.current === safeReturnTo ||
+      getAutoOpenedReturnTo() === safeReturnTo
+    ) {
+      return
+    }
+    autoOpenedForRef.current = safeReturnTo
+    markAutoOpenedReturnTo(safeReturnTo)
+    login({ mode: 'login', returnTo: safeReturnTo })
+  }, [isLoading, isAuthenticated, error, safeReturnTo, login])
 
   if (isLoading) {
     return <LoadingSpinnerPage />
   }
 
-  // If already authenticated, redirect to app
   if (isAuthenticated) {
-    return <Navigate to="/app/content" replace />
+    return <Navigate to={safeReturnTo ?? DEFAULT_RETURN_TO} replace />
   }
 
   return (
     <LandingContent
-      onSignup={() => login({ mode: 'signup' })}
+      onSignup={() =>
+        login(safeReturnTo ? { mode: 'signup', returnTo: safeReturnTo } : { mode: 'signup' })
+      }
     />
   )
 }

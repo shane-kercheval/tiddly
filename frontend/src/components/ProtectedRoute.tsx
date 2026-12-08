@@ -1,4 +1,4 @@
-import { Navigate, Outlet } from 'react-router-dom'
+import { Navigate, Outlet, useLocation } from 'react-router-dom'
 import { useEffect, useState } from 'react'
 import type { ReactNode } from 'react'
 import { isDevMode } from '../config'
@@ -42,6 +42,7 @@ function AuthErrorDisplay({ message }: { message: string }): ReactNode {
  */
 function AuthenticatedRoute(): ReactNode {
   const { isAuthenticated, isLoading, error } = useAuthStatus()
+  const location = useLocation()
   const markExpired = useSessionExpiryStore((state) => state.markExpired)
   const deliberateLogout = useSessionExpiryStore((state) => state.deliberateLogout)
   // Sticky "has been signed in during this mount" — render-adjust pattern,
@@ -69,7 +70,11 @@ function AuthenticatedRoute(): ReactNode {
   }
 
   if (!isAuthenticated && !sessionDiedMidUse) {
-    return <Navigate to="/" replace />
+    if (deliberateLogout) {
+      return <Navigate to="/" replace />
+    }
+    const target = `${location.pathname}${location.search}${location.hash}`
+    return <Navigate to={`/?returnTo=${encodeURIComponent(target)}`} replace />
   }
 
   return <Outlet />
