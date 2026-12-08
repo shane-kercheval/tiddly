@@ -213,40 +213,6 @@ const router = createBrowserRouter([
   },
 ])
 
-/**
- * Main application component with routing configuration.
- *
- * Route structure:
- * - Public routes (no auth required):
- *   - / : Landing page
- *   - /privacy : Privacy Policy
- *   - /terms : Terms of Service
- *   - /docs/* : Documentation pages
- *   - /changelog : Changelog
- *   - /roadmap : Roadmap
- *
- * - App routes (authentication required):
- *   - /app : Redirects to /app/content
- *   - /app/save-shared/:type/:token : Save-a-copy target for the public share flow
- *   - /app/delete-account : Standalone account deletion
- *   - /app/content : Unified view - all content (bookmarks + notes + prompts)
- *   - /app/content/archived : Archived content
- *   - /app/content/trash : Deleted content
- *   - /app/content/filters/:filterId : Custom filter
- *   - /app/bookmarks/new : Create new bookmark
- *   - /app/bookmarks/:id : View/edit bookmark (unified component)
- *   - /app/notes/new : Create new note
- *   - /app/notes/:id : View/edit note (unified component)
- *   - /app/prompts/new : Create new prompt
- *   - /app/prompts/:id : View/edit prompt (unified component)
- *   - /app/settings : Redirects to /app/settings/general
- *   - /app/settings/general : General UI preferences
- *   - /app/settings/tokens : Personal access tokens
- *   - /app/settings/ai : AI configuration (BYOK key, model selection)
- *   - /app/settings/ai-integration : MCP integration setup
- *   - /app/settings/tags : Tag management
- *   - /app/settings/faq : Frequently asked questions
- */
 function App(): ReactNode {
   return <RouterProvider router={router} />
 }

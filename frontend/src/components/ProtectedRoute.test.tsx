@@ -50,6 +50,7 @@ function AppTree(): React.ReactElement {
       <Route path="/" element={<LandingProbe />} />
       <Route element={<ProtectedRoute />}>
         <Route path="/app" element={<div>app-content</div>} />
+        <Route path="/app/delete-account" element={<div>delete-account-page</div>} />
         <Route path="/app/settings/tokens" element={<div>tokens-page</div>} />
       </Route>
     </Routes>
@@ -166,20 +167,35 @@ describe('ProtectedRoute', () => {
   it('holds the deleting account even when terminal logout begins', () => {
     mockAuthStatus = { ...mockAuthStatus, userId: 'userA' }
     const tree = (): React.ReactElement => (
-      <MemoryRouter initialEntries={['/app']}><AppTree /></MemoryRouter>
+      <MemoryRouter initialEntries={['/app/delete-account']}><AppTree /></MemoryRouter>
     )
     const { rerender } = render(tree())
     act(() => useSessionExpiryStore.setState({ deletionPending: true, deletingUserId: 'userA' }))
 
     mockAuthStatus = { ...mockAuthStatus, isAuthenticated: false, userId: null }
     rerender(tree())
-    expect(screen.getByText('app-content')).toBeInTheDocument()
+    expect(screen.getByText('delete-account-page')).toBeInTheDocument()
     expect(useSessionExpiryStore.getState().expired).toBe(false)
 
     act(() => useSessionExpiryStore.getState().beginDeliberateLogout())
-    expect(screen.getByText('app-content')).toBeInTheDocument()
+    expect(screen.getByText('delete-account-page')).toBeInTheDocument()
     expect(screen.queryByText('landing-page')).not.toBeInTheDocument()
     expect(useSessionExpiryStore.getState().expired).toBe(false)
+  })
+
+  it('does not suppress expiry on another protected page for the deleting sender', () => {
+    mockAuthStatus = { ...mockAuthStatus, userId: 'userA' }
+    const tree = (): React.ReactElement => (
+      <MemoryRouter initialEntries={['/app/settings/tokens']}><AppTree /></MemoryRouter>
+    )
+    const { rerender } = render(tree())
+    act(() => useSessionExpiryStore.setState({ deletionPending: true, deletingUserId: 'userA' }))
+
+    mockAuthStatus = { ...mockAuthStatus, isAuthenticated: false, userId: null }
+    rerender(tree())
+
+    expect(screen.getByText('tokens-page')).toBeInTheDocument()
+    expect(useSessionExpiryStore.getState().expired).toBe(true)
   })
 
   it("raises expiry when B loses its session while A's deletion is pending", () => {

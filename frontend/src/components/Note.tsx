@@ -12,6 +12,7 @@
  * - beforeunload warning when dirty
  * - Read-only mode for deleted items
  */
+import { isLeavingDeletedAccount } from '../stores/sessionExpiryStore'
 import { useState, useEffect, useCallback, useRef, useMemo } from 'react'
 import type { ReactNode, FormEvent, MouseEvent as ReactMouseEvent } from 'react'
 import axios from 'axios'
@@ -459,8 +460,7 @@ export function Note({
   // beforeunload handler for navigation warning
   useEffect(() => {
     const handleBeforeUnload = (e: BeforeUnloadEvent): void => {
-      // Only warn if dirty AND no modal is open
-      if (isDirty && !isModalOpen) {
+      if (isDirty && !isModalOpen && !isLeavingDeletedAccount()) {
         e.preventDefault()
         e.returnValue = '' // Required for Chrome to show the dialog
       }

@@ -9,10 +9,7 @@ describe('AccountDeleted', () => {
     useSessionExpiryStore.setState({ accountDeleted: false, deletionPending: false, deletingUserId: null })
   })
 
-  it('consumes the terminal blocker exemption on mount (one-shot)', () => {
-    // Set by onAccountDeleted before navigating here; the blocker stays disabled
-    // globally until it's cleared, so a later same-session sign-in would lose
-    // unsaved-change protection. Reaching this page must clear it.
+  it("does not clear another attempt's terminal blocker exemption on mount", () => {
     useSessionExpiryStore.getState().markAccountDeleted()
     expect(useSessionExpiryStore.getState().accountDeleted).toBe(true)
 
@@ -22,7 +19,7 @@ describe('AccountDeleted', () => {
       </MemoryRouter>,
     )
 
-    expect(useSessionExpiryStore.getState().accountDeleted).toBe(false)
+    expect(useSessionExpiryStore.getState().accountDeleted).toBe(true)
   })
 
   it('sets the confirmation title and focuses its heading', () => {
@@ -37,6 +34,12 @@ describe('AccountDeleted', () => {
     expect(useSessionExpiryStore.getState()).toMatchObject({
       deletionPending: true, deletingUserId: 'userA',
     })
+  })
+
+  it('renders the confirmation inside a main landmark', () => {
+    render(<MemoryRouter><AccountDeleted /></MemoryRouter>)
+
+    expect(screen.getByRole('main')).toContainElement(screen.getByRole('heading', { name: 'Account deleted' }))
   })
 
   it('renders a terminal message, Apple instructions and a homepage link, without a re-auth path', () => {

@@ -10,6 +10,7 @@ import { useRef } from 'react'
 import userEvent from '@testing-library/user-event'
 import axios from 'axios'
 import { renderWithRouter } from '../test-utils'
+import { useSessionExpiryStore } from '../stores/sessionExpiryStore'
 import { Prompt } from './Prompt'
 import { createContentComponentTests } from './__tests__/createContentComponentTests'
 import type { Prompt as PromptType, TagCount } from '../types'
@@ -156,6 +157,29 @@ createContentComponentTests({
 
   afterEach(() => {
     vi.useRealTimers()
+  })
+
+  it('blocks ordinary document unloads from a dirty editor but allows confirmed deletion', async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+    renderWithRouter(
+      <Prompt
+        prompt={mockPrompt}
+        tagSuggestions={mockTagSuggestions}
+        onSave={mockOnSave}
+        onClose={mockOnClose}
+      />
+    )
+    await user.type(screen.getByTestId('content-editor'), 'edited')
+
+    const dispatchUnload = (): boolean => window.dispatchEvent(new Event('beforeunload', { cancelable: true }))
+    expect(dispatchUnload()).toBe(false)
+    useSessionExpiryStore.getState().markAccountDeleted()
+    try {
+      expect(dispatchUnload()).toBe(true)
+    } finally {
+      useSessionExpiryStore.getState().clearAccountDeleted()
+    }
+    expect(dispatchUnload()).toBe(false)
   })
 
   describe('name field', () => {

@@ -11,7 +11,7 @@ export function AppleRevocationInstructions(): ReactNode {
         Select Tiddly, tap Delete, and follow the prompts.
         You can also manage this in System Settings on a Mac or at account.apple.com.
       </p>
-      <a className="font-medium text-blue-800 underline" href="https://support.apple.com/en-us/102571">
+      <a className="inline-flex min-h-11 items-center font-medium text-blue-800 underline" href="https://support.apple.com/en-us/102571">
         Apple Support instructions
       </a>
     </section>

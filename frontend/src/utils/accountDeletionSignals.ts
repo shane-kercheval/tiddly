@@ -17,4 +17,3 @@ function signal<T>(): { subscribe: (listener: Listener<T>) => () => void; publis
 }
 
 export const accountDeletionEvidence = signal<string>()
-export const deletionViewMounted = signal<void>()

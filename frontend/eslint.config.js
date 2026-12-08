@@ -21,9 +21,9 @@ export default defineConfig([
     },
   },
   {
-    // The auth seam keeps provider-specific code in AuthProvider. Three production
+    // The auth seam keeps provider-specific code in AuthProvider. Four production
     // exceptions need Clerk directly: SessionExpiredDialog and SettingsAccount mount Clerk UI,
-    // and DeleteAccountPage uses Clerk's reverification wrapper for user.delete().
+    // DeleteAccountPage uses Clerk's reverification wrapper, and accountDeletionAttempt interprets its results.
     files: ['**/*.{ts,tsx}'],
     ignores: [
       'src/components/AuthProvider.tsx',
@@ -33,6 +33,7 @@ export default defineConfig([
       'src/pages/settings/SettingsAccount.tsx',
       'src/pages/DeleteAccountPage.tsx',
       'src/pages/DeleteAccountPage.test.tsx',
+      'src/utils/accountDeletionAttempt.ts',
     ],
     rules: {
       'no-restricted-imports': [
@@ -40,16 +41,15 @@ export default defineConfig([
         {
           paths: [
             {
-              name: '@clerk/clerk-react',
-              message:
-                'Use the auth seam (hooks/useAuthStatus, hooks/useAuthActions). The three production exceptions to AuthProvider.tsx are SessionExpiredDialog, SettingsAccount, and DeleteAccountPage.',
-            },
-            {
               name: '@auth0/auth0-react',
               message:
-                'Auth0 was removed in the Clerk migration (M3) — use the auth seam.',
+                'Auth0 was removed. Use the auth seam.',
             },
           ],
+          patterns: [{
+            group: ['@clerk/**'],
+            message: 'Use the auth seam (hooks/useAuthStatus, hooks/useAuthActions). The four production exceptions to AuthProvider.tsx are SessionExpiredDialog, SettingsAccount, DeleteAccountPage, and accountDeletionAttempt.',
+          }],
         },
       ],
     },

@@ -1,5 +1,34 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { act, render, screen, waitFor } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
+import type { ReactNode } from 'react'
+import { Outlet } from 'react-router-dom'
+
+const authFixture = vi.hoisted(() => ({ devMode: true, signedIn: false }))
+
+vi.mock('./components/AuthProvider', () => ({
+  AuthProvider: ({ children }: { children: ReactNode }) => children,
+}))
+
+vi.mock('./hooks/useAuthStatus', () => ({
+  useAuthStatus: () => ({
+    isAuthenticated: authFixture.signedIn,
+    isLoading: false,
+    error: null,
+    userId: authFixture.signedIn ? 'userA' : null,
+    userEmail: null,
+  }),
+}))
+
+vi.mock('./pages/LandingPage', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./pages/LandingPage')>()
+  return {
+    LandingPage: () => authFixture.devMode ? <actual.LandingPage /> : <div>Signed-out landing page</div>,
+  }
+})
+
+vi.mock('./components/AppLayout', () => ({
+  AppLayout: () => <div data-testid="app-layout"><Outlet /></div>,
+}))
 
 // Mock all modules that make network requests or have complex dependencies
 vi.mock('./hooks/useBookmarks', () => ({
@@ -138,7 +167,7 @@ vi.mock('./config', () => ({
   config: {
     apiUrl: 'http://localhost:8000',
   },
-  isDevMode: true,
+  get isDevMode() { return authFixture.devMode },
 }))
 
 vi.mock('./components/SessionExpiredDialog', () => ({
@@ -151,6 +180,8 @@ import App from './App'
 describe('App', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    authFixture.devMode = true
+    authFixture.signedIn = false
   })
 
   it('should render and redirect to content page in dev mode', async () => {
@@ -199,6 +230,47 @@ describe('App', () => {
       },
       { timeout: 3000 }
     )
+  })
+
+  async function navigateBrowser(path: string): Promise<void> {
+    await act(async () => {
+      window.history.pushState({}, '', path)
+      window.dispatchEvent(new PopStateEvent('popstate'))
+    })
+  }
+
+  it('wires the standalone delete page beneath AppLayout without the app shell', async () => {
+    render(<App />)
+    const previous = window.location.pathname
+    try {
+      await navigateBrowser('/app/delete-account')
+      expect(await screen.findByRole('heading', { name: 'Delete account' })).toBeInTheDocument()
+      expect(within(screen.getByTestId('app-layout')).getByRole('heading', { name: 'Delete account' })).toBeInTheDocument()
+      expect(screen.queryByTestId('quick-add-menu-trigger')).not.toBeInTheDocument()
+      expect(screen.queryByPlaceholderText('Search All Content...')).not.toBeInTheDocument()
+    } finally {
+      await navigateBrowser(previous)
+    }
+  })
+
+  it('requires sign-in for the deletion page but keeps confirmation public', async () => {
+    authFixture.devMode = false
+    render(<App />)
+    const previous = window.location.pathname
+    try {
+      await navigateBrowser('/app/delete-account')
+      await waitFor(() => expect(window.location.pathname).toBe('/'))
+      expect(new URLSearchParams(window.location.search).get('returnTo')).toBe('/app/delete-account')
+      expect(screen.getByText('Signed-out landing page')).toBeInTheDocument()
+
+      await navigateBrowser('/account-deleted')
+      expect(await screen.findByRole('heading', { name: 'Account deleted' })).toBeInTheDocument()
+      expect(window.location.pathname).toBe('/account-deleted')
+      expect(screen.queryByTestId('app-layout')).not.toBeInTheDocument()
+    } finally {
+      authFixture.devMode = true
+      await navigateBrowser(previous)
+    }
   })
 
   it('does not expose a public unconfirmed-deletion view', async () => {

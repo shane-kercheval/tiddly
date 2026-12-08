@@ -81,11 +81,8 @@ export interface PolicyVersions {
  * If the session is expired, park the request for in-place sign-in so the editor
  * and its unsaved work stay mounted.
  *
- * A terminal account_deleted 401 goes to teardown instead of retry or expiry.
- * Every 401 from the deleting sender is rejected without refresh or parking.
- * A matching account_deleted response supplies evidence to the active attempt.
- * After confirmed deletion, suppression lasts for the life of the tab or until
- * another deletion attempt records a different sender.
+ * Suppress the deleting sender's 401s even after confirmation: in-flight requests can
+ * return after the deletion attempt ends or the tab signs in as someone else.
  *
  * Returns a cleanup that ejects both interceptors, so an effect re-run (Strict
  * Mode, a `getToken` identity change) replaces rather than stacks handlers.

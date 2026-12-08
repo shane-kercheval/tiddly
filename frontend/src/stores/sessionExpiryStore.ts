@@ -18,9 +18,11 @@ interface SessionExpiryState {
    * from "session died mid-use" (stay mounted, raise the dialog).
    */
   deliberateLogout: boolean
-  /** Allows the terminal deletion navigation to bypass the unsaved-changes blocker. */
+  /** True while confirmed deletion clears local data and signs out. */
   accountDeleted: boolean
-  /** Keeps the protected route mounted through sign-out for the deleting sender only. */
+  /** The source document may survive a terminal navigation, so keep its result scoped to the deleted account. */
+  deletionConfirmation: { userId: string | null; leaving: boolean } | null
+  /** Keeps the Delete account page mounted through sign-out for the deleting sender only. */
   deletionPending: boolean
   /** Keep the sender after confirmed deletion to reject late 401s. Otherwise clear it when the attempt ends. */
   deletingUserId: string | null
@@ -51,7 +53,7 @@ interface SessionExpiryActions {
   clearDeliberateLogout: () => void
   /** Called when re-auth succeeds: retry everything parked, in order. */
   resumeAll: () => void
-  /** Reject parked requests without resetting the deletion hold or sender. */
+  /** Teardown still needs its sender guard while it rejects parked requests. */
   reset: () => void
 }
 
@@ -61,6 +63,7 @@ export const useSessionExpiryStore = create<SessionExpiryStore>((set, get) => ({
   expired: false,
   deliberateLogout: false,
   accountDeleted: false,
+  deletionConfirmation: null,
   deletionPending: false,
   deletingUserId: null,
   pending: [],
@@ -135,3 +138,9 @@ export const useSessionExpiryStore = create<SessionExpiryStore>((set, get) => ({
     }
   },
 }))
+
+export function isLeavingDeletedAccount(): boolean {
+  const { accountDeleted, deletionConfirmation } = useSessionExpiryStore.getState()
+  // Native navigation can dispatch beforeunload after location.replace() returns.
+  return accountDeleted || deletionConfirmation?.leaving === true
+}

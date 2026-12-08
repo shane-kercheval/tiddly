@@ -24,7 +24,7 @@ export function SettingsAccount(): ReactNode {
           Delete account
         </Link>
       </section>
-      {/* The negative margins offset Layout's padding so Clerk's profile fills the pane. */}
+      {/* The wrapper scopes the cl-* overrides in index.css. Negative margins offset Layout's padding. */}
       <div className="clerk-user-profile -mx-4 md:-mx-5 -mb-4">
         <UserProfile routing="hash" />
       </div>
