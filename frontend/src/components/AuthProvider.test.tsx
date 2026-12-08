@@ -151,6 +151,7 @@ describe('AuthProvider', () => {
 
   describe('account-deletion terminal teardown', () => {
     afterEach(() => {
+      window.dispatchEvent(new Event('pagehide'))
       // Reset the real stores/localStorage this teardown mutates so it can't leak.
       useAIStore.getState().clearAllKeys()
       useSessionExpiryStore.getState().reset()
@@ -180,7 +181,7 @@ describe('AuthProvider', () => {
 
       const onAccountDeleted = await getOnAccountDeleted()
       await onAccountDeleted('userA')
-      expect(useSessionExpiryStore.getState().accountDeleted).toBe(false)
+      expect(useSessionExpiryStore.getState().deletionConfirmation).toBeNull()
       expect(useSessionExpiryStore.getState().deliberateLogout).toBe(false)
       expect(queryClient.clear).not.toHaveBeenCalled()
       expect(mockReplaceLocation).not.toHaveBeenCalled()
@@ -191,7 +192,7 @@ describe('AuthProvider', () => {
       expect(queryClient.clear).toHaveBeenCalledTimes(1)
       expect(mockReplaceLocation).toHaveBeenCalledExactlyOnceWith('/account-deleted')
       expect(mockNavigate).not.toHaveBeenCalled()
-      expect(mockSignOut.mock.calls[0]?.[0]).toBeTypeOf('function')
+      expect(mockSignOut).not.toHaveBeenCalled()
     })
 
     it("clears the deleted user's BYOK keys + drafts + reading-mode cache and navigates to the terminal page", async () => {
@@ -208,19 +209,7 @@ describe('AuthProvider', () => {
       expect(localStorage.getItem('tiddly:draft:note:x')).toBeNull()
       expect(readReadingMode('note-x')).toBe(false)
       expect(queryClient.clear).toHaveBeenCalled()
-      expect(mockSignOut).toHaveBeenCalledOnce()
-      expect(mockSignOut.mock.calls[0]?.[0]).toBeTypeOf('function')
-      expect(mockSignOut.mock.invocationCallOrder[0]).toBeLessThan(mockReplaceLocation.mock.invocationCallOrder[0])
-    })
-
-    it('navigates to the terminal page even when sign-out rejects', async () => {
-      mockSignOut.mockRejectedValueOnce(new Error('signout failed'))
-
-      const onAccountDeleted = await getOnAccountDeleted()
-      await onAccountDeleted(null)
-
-      expect(mockReplaceLocation).toHaveBeenCalledExactlyOnceWith('/account-deleted')
-      expect(mockNavigate).not.toHaveBeenCalled()
+      expect(mockSignOut).not.toHaveBeenCalled()
     })
 
     it('still navigates when a cleanup step throws (best-effort teardown)', async () => {
@@ -234,42 +223,33 @@ describe('AuthProvider', () => {
       expect(mockReplaceLocation).toHaveBeenCalledExactlyOnceWith('/account-deleted')
       expect(mockNavigate).not.toHaveBeenCalled()
     })
-    it('attempts sign-out and releases the hold when replacement throws', async () => {
+    it('preserves the confirmation but no longer bypasses unload when replacement throws', async () => {
       mockReplaceLocation.mockImplementationOnce(() => { throw new Error('Navigation blocked') })
       const onAccountDeleted = await getOnAccountDeleted()
       await onAccountDeleted(null)
 
-      expect(mockSignOut).toHaveBeenCalledOnce()
+      expect(mockSignOut).not.toHaveBeenCalled()
       expect(mockReplaceLocation).toHaveBeenCalledExactlyOnceWith('/account-deleted')
       expect(useSessionExpiryStore.getState()).toMatchObject({
-        deletionPending: false, accountDeleted: false, deliberateLogout: false,
+        deletionConfirmation: { userId: null, leaving: false },
       })
       expect(mockNavigate).not.toHaveBeenCalled()
     })
 
-    it("does not navigate or restore A's terminal flags if B signs in while sign-out settles", async () => {
-      let finishSignOut!: () => void
-      mockSignOut.mockImplementationOnce(() => new Promise<void>((resolve) => { finishSignOut = resolve }))
+    it("does not leave A's terminal state or replace the page if B takes over during cleanup", async () => {
       const clerk = vi.mocked(useClerk)()
       const accountA = { id: 'userA' } as NonNullable<typeof clerk.user>
       const accountB = { id: 'userB' } as NonNullable<typeof clerk.user>
       const exposedClerk = { ...clerk, user: accountA }
       vi.mocked(useClerk).mockReturnValue(exposedClerk)
-      useSessionExpiryStore.getState().beginDeliberateLogout()
+      vi.mocked(queryClient.clear).mockImplementationOnce(() => { exposedClerk.user = accountB })
 
       const onAccountDeleted = await getOnAccountDeleted()
-      const teardown = onAccountDeleted('userA')
-      await waitFor(() => expect(mockSignOut).toHaveBeenCalledOnce())
-      exposedClerk.user = accountB
-      useSessionExpiryStore.getState().clearDeliberateLogout()
-      finishSignOut()
-      await teardown
+      await onAccountDeleted('userA')
 
-      expect(mockNavigate).not.toHaveBeenCalled()
       expect(mockReplaceLocation).not.toHaveBeenCalled()
-      expect(useSessionExpiryStore.getState()).toMatchObject({
-        deletionPending: false, accountDeleted: false, deliberateLogout: false,
-      })
+      expect(mockSignOut).not.toHaveBeenCalled()
+      expect(useSessionExpiryStore.getState().deletionConfirmation).toBeNull()
     })
 
   })

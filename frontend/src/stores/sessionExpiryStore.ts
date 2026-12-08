@@ -18,8 +18,6 @@ interface SessionExpiryState {
    * from "session died mid-use" (stay mounted, raise the dialog).
    */
   deliberateLogout: boolean
-  /** True while confirmed deletion clears local data and signs out. */
-  accountDeleted: boolean
   /** The source document may survive a terminal navigation, so keep its result scoped to the deleted account. */
   deletionConfirmation: { userId: string | null; leaving: boolean } | null
   /** Keeps the Delete account page mounted through sign-out for the deleting sender only. */
@@ -45,8 +43,6 @@ interface SessionExpiryActions {
    * before any API call gets a 401.
    */
   markExpired: () => void
-  markAccountDeleted: () => void
-  clearAccountDeleted: () => void
   /** Called by the seam's logout() before signOut, so ProtectedRoute lets the navigation happen. */
   beginDeliberateLogout: () => void
   /** Cleared on the next successful sign-in. */
@@ -62,7 +58,6 @@ type SessionExpiryStore = SessionExpiryState & SessionExpiryActions
 export const useSessionExpiryStore = create<SessionExpiryStore>((set, get) => ({
   expired: false,
   deliberateLogout: false,
-  accountDeleted: false,
   deletionConfirmation: null,
   deletionPending: false,
   deletingUserId: null,
@@ -82,14 +77,6 @@ export const useSessionExpiryStore = create<SessionExpiryStore>((set, get) => ({
 
   markExpired: () => {
     set({ expired: true })
-  },
-
-  markAccountDeleted: () => {
-    set({ accountDeleted: true })
-  },
-
-  clearAccountDeleted: () => {
-    set({ accountDeleted: false })
   },
 
   beginDeliberateLogout: () => {
@@ -140,7 +127,6 @@ export const useSessionExpiryStore = create<SessionExpiryStore>((set, get) => ({
 }))
 
 export function isLeavingDeletedAccount(): boolean {
-  const { accountDeleted, deletionConfirmation } = useSessionExpiryStore.getState()
   // Native navigation can dispatch beforeunload after location.replace() returns.
-  return accountDeleted || deletionConfirmation?.leaving === true
+  return useSessionExpiryStore.getState().deletionConfirmation?.leaving === true
 }

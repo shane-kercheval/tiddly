@@ -6,12 +6,12 @@ import { useSessionExpiryStore } from '../stores/sessionExpiryStore'
 
 describe('AccountDeleted', () => {
   afterEach(() => {
-    useSessionExpiryStore.setState({ accountDeleted: false, deletionPending: false, deletingUserId: null })
+    useSessionExpiryStore.setState({ deletionConfirmation: null, deletionPending: false, deletingUserId: null })
   })
 
-  it("does not clear another attempt's terminal blocker exemption on mount", () => {
-    useSessionExpiryStore.getState().markAccountDeleted()
-    expect(useSessionExpiryStore.getState().accountDeleted).toBe(true)
+  it("does not clear another attempt's terminal state on mount", () => {
+    const confirmation = { userId: 'userA', leaving: true }
+    useSessionExpiryStore.setState({ deletionConfirmation: confirmation })
 
     render(
       <MemoryRouter>
@@ -19,7 +19,7 @@ describe('AccountDeleted', () => {
       </MemoryRouter>,
     )
 
-    expect(useSessionExpiryStore.getState().accountDeleted).toBe(true)
+    expect(useSessionExpiryStore.getState().deletionConfirmation).toBe(confirmation)
   })
 
   it('sets the confirmation title and focuses its heading', () => {

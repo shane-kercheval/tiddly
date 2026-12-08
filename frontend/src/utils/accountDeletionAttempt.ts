@@ -91,8 +91,8 @@ export async function runDeletionAttempt({
     }
     if (hasEvidence()) evidence.resolve()
     if (pageLifetime.aborted || tookOver()) {
+      // The route can remount before a sent Clerk request settles. Only the owning attempt can clear its hold.
       recoveryEnded.resolve()
-      if (ownsHold()) expiry.finishDeletion()
     }
   }
 
@@ -167,14 +167,12 @@ export async function runDeletionAttempt({
     if (tookOver()) return { kind: 'taken-over', result: deleted ? 'deleted' : 'unconfirmed' }
     if (!deleted) return { kind: 'unconfirmed' }
 
-    const teardown = await runAccountDeletedTeardown({
+    const completed = runAccountDeletedTeardown({
       targetUserId: target.id,
       clerk,
       anotherAccountTookOver: tookOver,
     })
-    return teardown === 'skipped'
-      ? { kind: 'taken-over', result: 'deleted' }
-      : { kind: 'deleted' }
+    return completed ? { kind: 'deleted' } : { kind: 'taken-over', result: 'deleted' }
   }
 
   let stopObserving: (() => void) | undefined

@@ -1,7 +1,6 @@
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { useClerk, useReverification, useUser } from '@clerk/clerk-react'
-import { AccountDeletionNotice } from '../components/AccountDeletionNotice'
 import { AppleRevocationInstructions } from '../components/AppleRevocationInstructions'
 import { isDevMode } from '../config'
 import { useAuthActions } from '../hooks/useAuthActions'
@@ -34,7 +33,7 @@ function signInMethods(user: DeletionUser): string {
   return [...methods].join(', ') || 'Email verification code'
 }
 
-type Feedback = { kind: 'error' | 'status'; text: string; userId: string | null }
+type Feedback = { kind: 'error' | 'status'; text: string; userId: string | null; focusInput?: boolean }
 
 function UnconfirmedDeletionMessage(): ReactNode {
   const heading = useRef<HTMLHeadingElement>(null)
@@ -75,10 +74,9 @@ function SignedInDeleteAccountPage(): ReactNode {
   const { logout } = useAuthActions()
   const deletionPending = useSessionExpiryStore((state) => state.deletionPending)
   const deletingUserId = useSessionExpiryStore((state) => state.deletingUserId)
-  const confirmedDeletion = useSessionExpiryStore((state) => state.deletionConfirmation)
-  const teardownInProgress = useSessionExpiryStore((state) => state.accountDeleted)
   const activeAttempt = useRef<{ userId: string; lifetime: AbortController } | null>(null)
   const confirmationOwner = useRef<{ userId: string; email: string } | null>(null)
+  const inputRef = useRef<HTMLInputElement>(null)
   const displayedId = user?.id ?? null
   const email = accountEmail(user)
   const [confirmation, setConfirmation] = useState({ userId: displayedId, email, text: '' })
@@ -92,6 +90,11 @@ function SignedInDeleteAccountPage(): ReactNode {
   const confirmed = email !== null && confirmationText.trim().toUpperCase() === CONFIRMATION_WORD
   const busy = deletionPending && (displayedId === null || displayedId === deletingUserId)
   const visibleFeedback = feedback?.userId === displayedId ? feedback : null
+
+  useLayoutEffect(() => {
+    const input = inputRef.current
+    if (visibleFeedback?.focusInput && !busy && input && !input.disabled) input.focus()
+  }, [busy, visibleFeedback])
 
   useEffect(() => {
     const unsubscribe = clerk.addListener(({ user: liveUser }) => {
@@ -159,7 +162,12 @@ function SignedInDeleteAccountPage(): ReactNode {
       } else if (outcome.kind === 'failed' || outcome.kind === 'cancelled') {
         if (activeId !== null && activeId !== targetId) return
         if (outcome.disarm) disarm()
-        setFeedback({ userId: activeId, kind: outcome.kind === 'failed' ? 'error' : 'status', text: outcome.message })
+        setFeedback({
+          userId: activeId,
+          kind: outcome.kind === 'failed' ? 'error' : 'status',
+          text: outcome.message,
+          focusInput: true,
+        })
       }
     } catch {
       if (!ownsPage() || (clerk.user != null && clerk.user.id !== targetId)) return
@@ -172,9 +180,6 @@ function SignedInDeleteAccountPage(): ReactNode {
 
   const isForDisplayedAccount = (targetId: string | null): boolean =>
     (displayedId === null || displayedId === targetId) && (clerk.user == null || clerk.user.id === targetId)
-  if (confirmedDeletion && isForDisplayedAccount(confirmedDeletion.userId)) {
-    return <AccountDeletionNotice showLink={!teardownInProgress} />
-  }
   if (recovery && isForDisplayedAccount(recovery)) {
     return <UnconfirmedDeletionMessage />
   }
@@ -222,6 +227,7 @@ function SignedInDeleteAccountPage(): ReactNode {
           Type {CONFIRMATION_WORD} to confirm
         </label>
         <input
+          ref={inputRef}
           id="delete-confirmation"
           type="text"
           value={confirmationText}

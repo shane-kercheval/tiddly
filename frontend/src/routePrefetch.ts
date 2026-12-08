@@ -5,6 +5,7 @@
  * the only consequence is no prefetch for that route — the lazy load still works normally.
  */
 import { matchPathPrefix } from './utils/matchPathPrefix'
+import { DELETE_ACCOUNT_PATH } from './utils/accountDeletionSignals'
 
 const routeImports: Record<string, () => Promise<unknown>> = {
   // Public pages (layout + page prefetched together)
@@ -42,7 +43,7 @@ const routeImports: Record<string, () => Promise<unknown>> = {
   '/app/notes': () => import('./pages/NoteDetail'),
   '/app/prompts': () => import('./pages/PromptDetail'),
 
-  '/app/delete-account': () => import('./pages/DeleteAccountPage'),
+  [DELETE_ACCOUNT_PATH]: () => import('./pages/DeleteAccountPage'),
 
   // App settings pages
   '/app/settings/general': () => import('./pages/settings/SettingsGeneral'),

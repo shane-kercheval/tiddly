@@ -10,10 +10,13 @@ import { useRef } from 'react'
 import userEvent from '@testing-library/user-event'
 import axios from 'axios'
 import { renderWithRouter } from '../test-utils'
-import { useSessionExpiryStore } from '../stores/sessionExpiryStore'
+import { runAccountDeletedTeardown } from '../utils/accountDeletedTeardown'
+import { replaceLocation } from '../utils/replaceLocation'
 import { Prompt } from './Prompt'
 import { createContentComponentTests } from './__tests__/createContentComponentTests'
 import type { Prompt as PromptType, TagCount } from '../types'
+
+vi.mock('../utils/replaceLocation', () => ({ replaceLocation: vi.fn() }))
 
 // Mock axios.isAxiosError
 vi.mock('axios', async () => {
@@ -159,7 +162,7 @@ createContentComponentTests({
     vi.useRealTimers()
   })
 
-  it('blocks ordinary document unloads from a dirty editor but allows confirmed deletion', async () => {
+  it.each(['takeover', 'replacement failure'])('bypasses beforeunload only during confirmed deletion (%s)', async (outcome) => {
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
     renderWithRouter(
       <Prompt
@@ -173,13 +176,36 @@ createContentComponentTests({
 
     const dispatchUnload = (): boolean => window.dispatchEvent(new Event('beforeunload', { cancelable: true }))
     expect(dispatchUnload()).toBe(false)
-    useSessionExpiryStore.getState().markAccountDeleted()
-    try {
-      expect(dispatchUnload()).toBe(true)
-    } finally {
-      useSessionExpiryStore.getState().clearAccountDeleted()
+    type User = { id: string } | null
+    let identityChanged!: (resources: { user: User }) => void
+    const clerk = {
+      user: { id: 'userA' } as User,
+      signOut: vi.fn().mockResolvedValue(undefined),
+      addListener: (listener: typeof identityChanged) => {
+        identityChanged = listener
+        return () => {}
+      },
     }
-    expect(dispatchUnload()).toBe(false)
+    const duringReplacement = vi.fn()
+    vi.mocked(replaceLocation).mockImplementationOnce(() => {
+      duringReplacement(dispatchUnload())
+      if (outcome === 'replacement failure') throw new Error('Replacement blocked')
+    })
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      await runAccountDeletedTeardown({ targetUserId: 'userA', clerk })
+      expect(replaceLocation).toHaveBeenCalledExactlyOnceWith('/account-deleted')
+      expect(duringReplacement).toHaveBeenCalledExactlyOnceWith(true)
+      if (outcome === 'takeover') {
+        clerk.user = { id: 'userB' }
+        identityChanged({ user: clerk.user })
+      }
+      expect(dispatchUnload()).toBe(false)
+      expect(clerk.signOut).not.toHaveBeenCalled()
+    } finally {
+      window.dispatchEvent(new Event('pagehide'))
+      warn.mockRestore()
+    }
   })
 
   describe('name field', () => {

@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom'
 import { UserProfile } from '@clerk/clerk-react'
 import { isDevMode } from '../../config'
 import { usePageTitle } from '../../hooks/usePageTitle'
+import { DELETE_ACCOUNT_PATH } from '../../utils/accountDeletionSignals'
 
 export function SettingsAccount(): ReactNode {
   usePageTitle('Settings')
@@ -20,7 +21,7 @@ export function SettingsAccount(): ReactNode {
       <section className="my-4 rounded-lg border border-gray-200 p-4">
         <h2 className="font-semibold text-gray-900">Delete account</h2>
         <p className="mt-1 text-sm text-gray-600">Permanently delete your Tiddly account and data.</p>
-        <Link to="/app/delete-account" className="mt-2 inline-flex min-h-11 items-center text-sm font-medium text-red-700 underline">
+        <Link to={DELETE_ACCOUNT_PATH} className="mt-2 inline-flex min-h-11 items-center text-sm font-medium text-red-700 underline">
           Delete account
         </Link>
       </section>

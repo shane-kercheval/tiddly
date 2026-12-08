@@ -327,9 +327,9 @@ describe('useUnsavedChangesWarning', () => {
     })
   })
 
-  describe('account-deletion terminal transition (blocker exemption)', () => {
+  describe('ordinary navigation during confirmed account deletion', () => {
     afterEach(() => {
-      useSessionExpiryStore.setState({ accountDeleted: false })
+      useSessionExpiryStore.setState({ deletionConfirmation: null })
     })
 
     function DirtyEditor(): ReactNode {
@@ -358,14 +358,14 @@ describe('useUnsavedChangesWarning', () => {
       expect(screen.queryByText('DELETED PAGE')).toBeNull()
     })
 
-    it('does NOT block the forced navigation when the account-deleted flag is set', async () => {
-      // Set the terminal flag first — the blocker predicate reads it at nav time.
-      useSessionExpiryStore.getState().markAccountDeleted()
+    it('still blocks in-app navigation while the document replacement is pending', async () => {
+      useSessionExpiryStore.setState({ deletionConfirmation: { userId: 'userA', leaving: true } })
       const router = renderWithRouter()
       await act(async () => {
         await router.navigate('/account-deleted')
       })
-      expect(screen.getByText('DELETED PAGE')).toBeDefined()
+      expect(screen.getByText('BLOCKED')).toBeInTheDocument()
+      expect(screen.queryByText('DELETED PAGE')).not.toBeInTheDocument()
     })
   })
 })

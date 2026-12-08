@@ -1,5 +1,5 @@
 import { ClerkProvider, useAuth, useClerk, useUser } from '@clerk/clerk-react'
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, type ReactNode } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { config, isDevMode } from '../config'
 import { setupAuthInterceptor } from '../services/api'
@@ -8,7 +8,6 @@ import { runAccountDeletedTeardown } from '../utils/accountDeletedTeardown'
 import { queryClient } from '../queryClient'
 import { toSafeReturnTo } from '../utils/returnTo'
 import { AuthSeamProvider } from './AuthSeamProvider'
-import { AccountDeletionNotice } from './AccountDeletionNotice'
 import type { AuthActions } from '../hooks/useAuthActions'
 
 /** Clerk may hand the router an absolute URL; compare and navigate path-relative. */
@@ -157,13 +156,8 @@ function AuthSeamProviderProd({ children }: AuthProviderProps): ReactNode {
 function AuthInterceptorSetup({ children }: AuthProviderProps): ReactNode {
   const { getToken } = useAuth()
   const clerk = useClerk()
-  const confirmation = useSessionExpiryStore((state) => state.deletionConfirmation)
-  const [failedReplacement, setFailedReplacement] = useState<typeof confirmation>(null)
-
-  const onAccountDeleted = useCallback(async (targetUserId: string | null): Promise<void> => {
-    if (await runAccountDeletedTeardown({ targetUserId, clerk }) === 'replacement-failed') {
-      setFailedReplacement(useSessionExpiryStore.getState().deletionConfirmation)
-    }
+  const onAccountDeleted = useCallback((targetUserId: string | null): void => {
+    runAccountDeletedTeardown({ targetUserId, clerk })
   }, [clerk])
 
   useEffect(() => {
@@ -175,13 +169,6 @@ function AuthInterceptorSetup({ children }: AuthProviderProps): ReactNode {
     )
   }, [getToken, onAccountDeleted, clerk])
 
-  if (confirmation && confirmation === failedReplacement) {
-    return (
-      <main className="mx-auto max-w-xl px-4 py-6">
-        <AccountDeletionNotice showLink />
-      </main>
-    )
-  }
   return children
 }
 

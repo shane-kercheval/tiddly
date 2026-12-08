@@ -3,6 +3,7 @@ import { createBrowserRouter, RouterProvider, Navigate, Outlet } from 'react-rou
 import type { ReactNode } from 'react'
 import { Toaster } from 'react-hot-toast'
 import { AuthProvider } from './components/AuthProvider'
+import { AccountDeletionNotice } from './components/AccountDeletionNotice'
 import { SessionExpiryGuard } from './components/SessionExpiredDialog'
 import { ProtectedRoute } from './components/ProtectedRoute'
 import { AppLayout } from './components/AppLayout'
@@ -11,7 +12,8 @@ import { LandingPage } from './pages/LandingPage'
 import { AccountDeleted } from './pages/AccountDeleted'
 import { AllContent } from './pages/AllContent'
 import { LoadingSpinnerPage } from './components/ui'
-import { ACCOUNT_DELETED_PATH } from './utils/accountDeletionSignals'
+import { useSessionExpiryStore } from './stores/sessionExpiryStore'
+import { ACCOUNT_DELETED_PATH, DELETE_ACCOUNT_PATH } from './utils/accountDeletionSignals'
 
 // Lazy-loaded routes — keep in sync with routePrefetch.ts
 // Lazy-loaded layouts (only used by lazy routes)
@@ -77,13 +79,18 @@ const Roadmap = lazy(() => import('./pages/roadmap/Roadmap').then(m => ({ defaul
  * Root layout component that wraps the entire app with providers.
  */
 function RootLayout(): ReactNode {
+  const deletionConfirmation = useSessionExpiryStore((state) => state.deletionConfirmation)
   return (
     <AuthProvider>
       <Toaster position="top-right" />
-      <SessionExpiryGuard />
-      <Suspense fallback={<LoadingSpinnerPage />}>
-        <Outlet />
-      </Suspense>
+      {deletionConfirmation ? <AccountDeletionNotice /> : (
+        <>
+          <SessionExpiryGuard />
+          <Suspense fallback={<LoadingSpinnerPage />}>
+            <Outlet />
+          </Suspense>
+        </>
+      )}
     </AuthProvider>
   )
 }
@@ -167,7 +174,7 @@ const router = createBrowserRouter([
             children: [
               // Standalone routes avoid the app shell's sidebar and data fetches.
               { path: '/app/save-shared/:type/:token', element: <SaveSharedRedirect /> },
-              { path: '/app/delete-account', element: <DeleteAccountPage /> },
+              { path: DELETE_ACCOUNT_PATH, element: <DeleteAccountPage /> },
               {
                 element: <Layout />,
                 children: [

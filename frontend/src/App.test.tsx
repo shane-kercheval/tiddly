@@ -2,6 +2,11 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { act, render, screen, waitFor, within } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import { Outlet } from 'react-router-dom'
+import { useSessionExpiryStore } from './stores/sessionExpiryStore'
+import { runAccountDeletedTeardown } from './utils/accountDeletedTeardown'
+import { replaceLocation } from './utils/replaceLocation'
+
+vi.mock('./utils/replaceLocation', () => ({ replaceLocation: vi.fn() }))
 
 const authFixture = vi.hoisted(() => ({ devMode: true, signedIn: false }))
 
@@ -268,6 +273,68 @@ describe('App', () => {
       expect(window.location.pathname).toBe('/account-deleted')
       expect(screen.queryByTestId('app-layout')).not.toBeInTheDocument()
     } finally {
+      authFixture.devMode = true
+      await navigateBrowser(previous)
+    }
+  })
+
+  it.each(['/app/delete-account', '/privacy'])('offers a focused confirmation link when replacement fails on %s', async (path) => {
+    render(<App />)
+    const previous = window.location.pathname
+    const clerk = {
+      user: null as { id: string } | null,
+      addListener: vi.fn(() => () => {}),
+      signOut: vi.fn().mockResolvedValue(undefined),
+    }
+    vi.mocked(replaceLocation).mockImplementationOnce(() => { throw new Error('Replacement blocked') })
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      await navigateBrowser(path)
+      await act(async () => { await runAccountDeletedTeardown({ targetUserId: 'userA', clerk }) })
+
+      expect(window.location.pathname).toBe(path)
+      expect(screen.getByRole('heading', { name: 'Account deleted' })).toHaveFocus()
+      expect(screen.getByRole('link', { name: 'Open the confirmation page' })).toHaveAttribute('href', '/account-deleted')
+      expect(screen.queryByTestId('session-expiry-guard')).not.toBeInTheDocument()
+    } finally {
+      warn.mockRestore()
+      act(() => window.dispatchEvent(new Event('pagehide')))
+      useSessionExpiryStore.setState({ deletionConfirmation: null })
+      await navigateBrowser(previous)
+    }
+  })
+
+  it('clears the root notice when a different account becomes active after replacement starts', async () => {
+    authFixture.devMode = false
+    render(<App />)
+    const previous = window.location.pathname
+    type User = { id: string } | null
+    let identityChanged!: (resources: { user: User }) => void
+    const stopListening = vi.fn()
+    const clerk = {
+      user: null as User,
+      addListener: (listener: typeof identityChanged) => {
+        identityChanged = listener
+        return stopListening
+      },
+      signOut: vi.fn().mockResolvedValue(undefined),
+    }
+    try {
+      await navigateBrowser('/')
+      await act(async () => { await runAccountDeletedTeardown({ targetUserId: 'userA', clerk }) })
+      expect(screen.getByRole('heading', { name: 'Account deleted' })).toHaveFocus()
+      expect(useSessionExpiryStore.getState().deletionConfirmation).toEqual({ userId: 'userA', leaving: true })
+
+      act(() => {
+        clerk.user = { id: 'userB' }
+        identityChanged({ user: clerk.user })
+      })
+      expect(stopListening).toHaveBeenCalledOnce()
+      expect(useSessionExpiryStore.getState().deletionConfirmation).toBeNull()
+      expect(screen.queryByRole('heading', { name: 'Account deleted' })).not.toBeInTheDocument()
+      expect(screen.getByText('Signed-out landing page')).toBeInTheDocument()
+    } finally {
+      act(() => window.dispatchEvent(new Event('pagehide')))
       authFixture.devMode = true
       await navigateBrowser(previous)
     }

@@ -6,7 +6,6 @@ import { LoadingSpinnerPage } from './ui'
 import { useAuthStatus } from '../hooks/useAuthStatus'
 import { useSessionExpiryStore } from '../stores/sessionExpiryStore'
 import { DELETE_ACCOUNT_PATH } from '../utils/accountDeletionSignals'
-import { AccountDeletionNotice } from './AccountDeletionNotice'
 import type { ReturnToNavigationState } from '../utils/returnTo'
 
 /**
@@ -51,8 +50,6 @@ function AuthenticatedRoute(): ReactNode {
   const deliberateLogout = useSessionExpiryStore((state) => state.deliberateLogout)
   const deletionPending = useSessionExpiryStore((state) => state.deletionPending)
   const deletingUserId = useSessionExpiryStore((state) => state.deletingUserId)
-  const confirmation = useSessionExpiryStore((state) => state.deletionConfirmation)
-  const teardownInProgress = useSessionExpiryStore((state) => state.accountDeleted)
   // Sticky "has been signed in during this mount" — render-adjust pattern,
   // so the became-signed-out decision is available in the same render.
   const [wasAuthenticated, setWasAuthenticated] = useState(isAuthenticated)
@@ -69,10 +66,8 @@ function AuthenticatedRoute(): ReactNode {
   const accountInTab = isAuthenticated ? userId : lastUserId
   const holdingForDeletion =
     onDeletionPage && deletionPending && deletingUserId !== null && accountInTab === deletingUserId
-  const showingDeletionResult = confirmation !== null && (confirmation.userId === accountInTab ||
-    (confirmation.userId === null && !isAuthenticated))
   const sessionDiedMidUse =
-    !isAuthenticated && wasAuthenticated && !deliberateLogout && !holdingForDeletion && !showingDeletionResult
+    !isAuthenticated && wasAuthenticated && !deliberateLogout && !holdingForDeletion
 
   useEffect(() => {
     if (sessionDiedMidUse) {
@@ -82,15 +77,6 @@ function AuthenticatedRoute(): ReactNode {
 
   if (holdingForDeletion) {
     return <Outlet />
-  }
-
-  if (showingDeletionResult) {
-    if (onDeletionPage) return <Outlet />
-    return (
-      <main className="mx-auto max-w-xl px-4 py-6">
-        <AccountDeletionNotice showLink={!teardownInProgress} />
-      </main>
-    )
   }
 
   if (isLoading) {

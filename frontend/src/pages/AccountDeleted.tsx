@@ -22,9 +22,7 @@ export function AccountDeleted(): ReactNode {
         <div className="mt-6 text-left">
           <AppleRevocationInstructions />
         </div>
-        {/* A full reload (not an SPA link) so that if sign-out failed and the
-            client is briefly still authenticated, the homepage gets a clean
-            re-init and Clerk re-detects the deleted session. */}
+        {/* A full reload lets Clerk recheck the session before the homepage decides where to send the user. */}
         <a
           href="/"
           className="mt-6 inline-flex min-h-11 items-center rounded-lg bg-gray-900 px-4 text-sm font-medium text-white hover:bg-gray-800"
