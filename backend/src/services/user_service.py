@@ -8,6 +8,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from uuid6 import uuid7
 
+from models.ai_usage import AiUsage
 from models.content_filter import ContentFilter
 from models.deleted_identity import DeletedIdentity
 from models.user import User
@@ -99,10 +100,12 @@ async def delete_user_by_external_auth_id(
     3. Bulk-delete the user's content_filters (one set-based statement; the
        DB cascades filters -> groups -> filter_group_tags without touching
        tags, so the RESTRICT constraint on filter_group_tags.tag_id never
-       fires), then delete the user row — the database cascades everything
-       else. Two constant statements regardless of account size; no ORM
-       collection is ever loaded (see the passive_deletes notes on
-       models/user.py; end-state exercised by test_user_cascade.py).
+       fires) and ai_usage rows (one set-based statement; ai_usage.user_id
+       carries no FK so a late hourly flush cannot fail the cron), then
+       delete the user row so the database cascades everything else. Three
+       constant statements regardless of account size; no ORM collection is
+       ever loaded (see the passive_deletes notes on models/user.py;
+       end-state exercised by test_user_cascade.py).
 
     Idempotent: replays and unknown identities tombstone-and-succeed.
     Uses flush(), not commit — the caller's session owns the transaction.
@@ -141,6 +144,9 @@ async def delete_user_by_external_auth_id(
     # Filters first, set-based: this statement's cascades stop at the
     # association rows, clearing them before the user delete cascades tags.
     await db.execute(delete(ContentFilter).where(ContentFilter.user_id == user_id))
+    # ai_usage.user_id has no FK (a FK would make a late hourly flush for a
+    # deleted user fail the cron), so clear it set-based before deleting user.
+    await db.execute(delete(AiUsage).where(AiUsage.user_id == user_id))
     await db.delete(user)
     await db.flush()
 
