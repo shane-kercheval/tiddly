@@ -12,7 +12,7 @@ The task:
 2. Deletes history records older than each tier's retention_days
 3. Cleans up orphaned history (entities that no longer exist)
 4. Deletes deleted-identity tombstones older than 30 days
-5. Cleans up orphaned ai_usage rows (users that no longer exist)
+5. Cleans up orphaned ai_usage rows (user_id has no row in users)
 """
 import asyncio
 import logging
@@ -335,8 +335,9 @@ async def cleanup_orphaned_ai_usage(db: AsyncSession) -> CleanupStats:
     Delete ai_usage rows whose user_id has no row in users.
 
     ai_usage.user_id carries no foreign key so a late hourly flush cannot fail
-    the cron. Rows written in the race window between the flush's existence
-    check and account deletion are swept here.
+    the cron. This removes rows whose user_id is absent from users, including
+    deleted accounts (race-window or pre-existing rows) and users whose
+    creating request rolled back.
 
     Returns:
         CleanupStats with orphaned_ai_usage_deleted set.
@@ -346,8 +347,10 @@ async def cleanup_orphaned_ai_usage(db: AsyncSession) -> CleanupStats:
     user_exists_subquery = (
         select(User.id).where(User.id == AiUsage.user_id).exists()
     )
+    # Skip session sync: NOT EXISTS otherwise adds RETURNING id and buffers all deleted IDs.
     result = await db.execute(
         delete(AiUsage).where(~user_exists_subquery),
+        execution_options={"synchronize_session": False},
     )
     stats.orphaned_ai_usage_deleted = result.rowcount
 

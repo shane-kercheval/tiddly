@@ -144,8 +144,6 @@ async def delete_user_by_external_auth_id(
     # Filters first, set-based: this statement's cascades stop at the
     # association rows, clearing them before the user delete cascades tags.
     await db.execute(delete(ContentFilter).where(ContentFilter.user_id == user_id))
-    # ai_usage.user_id has no FK (a FK would make a late hourly flush for a
-    # deleted user fail the cron), so clear it set-based before deleting user.
     await db.execute(delete(AiUsage).where(AiUsage.user_id == user_id))
     await db.delete(user)
     await db.flush()

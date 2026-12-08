@@ -4,6 +4,7 @@ delete-user path (called by the Clerk webhook handler). The deep per-table
 cascade behavior is covered by test_user_cascade.py; these tests cover the
 service semantics wrapped around it: tombstones, idempotency, scaling.
 """
+from collections.abc import Sized
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from uuid import UUID
@@ -260,11 +261,14 @@ async def test__deletion_query_count_does_not_scale_with_account_size(
         conn: object,  # noqa: ARG001
         cursor: object,  # noqa: ARG001
         statement: str,
-        parameters: object,  # noqa: ARG001
+        parameters: object,
         context: object,  # noqa: ARG001
-        executemany: bool,  # noqa: ARG001
+        executemany: bool,
     ) -> None:
-        statements.append(statement)
+        if executemany and isinstance(parameters, Sized):
+            statements.extend([statement] * len(parameters))
+        else:
+            statements.append(statement)
 
     event.listen(async_engine.sync_engine, "after_cursor_execute", count_statement)
     try:
@@ -282,8 +286,8 @@ async def test__deletion_query_count_does_not_scale_with_account_size(
 
     assert small_count == large_count, (
         f"deletion issued {large_count} statements for the large account vs "
-        f"{small_count} for the small one — a heavy collection is being "
-        "ORM-loaded (passive_deletes removed?)"
+        f"{small_count} for the small one; a heavy collection is being "
+        "ORM-loaded or deleted per row (passive_deletes removed?)"
     )
     remaining_usage = (await db_session.execute(
         select(AiUsage).where(AiUsage.user_id.in_([small_user_id, large_user_id])),

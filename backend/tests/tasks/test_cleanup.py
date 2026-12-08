@@ -9,8 +9,8 @@ from decimal import Decimal
 from uuid import UUID, uuid4
 
 import pytest
-from sqlalchemy import func, select, text
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy import event, func, select, text
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from core.request_context import AuthType
 from core.tier_limits import TIER_LIMITS, Tier
@@ -1939,8 +1939,9 @@ class TestCleanupOrphanedAiUsage:
     async def test__cleanup_orphaned_ai_usage__deletes_multiple_orphans_and_is_idempotent(
         self,
         db_session: AsyncSession,
+        async_engine: AsyncEngine,
     ) -> None:
-        """Direct sweep removes all orphaned rows (including null-cost) and preserves live rows."""
+        """Direct sweep removes orphans without RETURNING id, keeps live rows, and is idempotent."""
         live_user = User(
             external_auth_id=f"test-ai-usage-direct-{uuid4()}",
             email=f"ai-usage-direct-{uuid4()}@test.com",
@@ -1983,7 +1984,27 @@ class TestCleanupOrphanedAiUsage:
         ])
         await db_session.commit()
 
-        first = await cleanup_orphaned_ai_usage(db_session)
+        executed_sql: list[str] = []
+
+        def record_sql(
+            conn: object,  # noqa: ARG001
+            cursor: object,  # noqa: ARG001
+            statement: str,
+            parameters: object,  # noqa: ARG001
+            context: object,  # noqa: ARG001
+            executemany: bool,  # noqa: ARG001
+        ) -> None:
+            executed_sql.append(statement)
+
+        event.listen(async_engine.sync_engine, "after_cursor_execute", record_sql)
+        try:
+            first = await cleanup_orphaned_ai_usage(db_session)
+        finally:
+            event.remove(async_engine.sync_engine, "after_cursor_execute", record_sql)
+
+        delete_statements = [s for s in executed_sql if s.lstrip().upper().startswith("DELETE")]
+        assert len(delete_statements) == 1
+        assert "RETURNING" not in delete_statements[0].upper(), delete_statements[0]
         assert first.orphaned_ai_usage_deleted == 2
 
         remaining_orphans = (await db_session.execute(

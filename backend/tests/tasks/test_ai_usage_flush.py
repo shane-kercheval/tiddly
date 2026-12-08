@@ -112,19 +112,26 @@ class TestFlushAiUsage:
     ) -> None:
         user = await _make_user(db_session)
         user_id = user.id
-        key = _make_redis_key(str(user_id), _current_hour())
+        missing_user_id = uuid4()
+        live_key = _make_redis_key(str(user_id), _current_hour())
+        missing_key = _make_redis_key(str(missing_user_id), _current_hour())
 
         pipe = await redis_client.pipeline()
-        pipe.hincrbyfloat(key, "cost", 0.01)
-        pipe.hincrby(key, "count", 1)
+        pipe.hincrbyfloat(live_key, "cost", 0.01)
+        pipe.hincrby(live_key, "count", 1)
+        pipe.hincrbyfloat(missing_key, "cost", 0.02)
+        pipe.hincrby(missing_key, "count", 2)
         await pipe.execute()
 
         result = await flush_ai_usage(db_session, redis_client)
         assert result["keys_processed"] == 0
+        assert result["keys_skipped_missing_user"] == 0
 
-        # Key should still exist in Redis
+        # Both current-hour keys should still exist in Redis (including missing user)
         keys = await redis_client.scan_keys(f"ai_stats:{user_id}:*")
         assert len(keys) == 1
+        missing_keys = await redis_client.scan_keys(f"ai_stats:{missing_user_id}:*")
+        assert missing_keys == [missing_key]
 
     async def test_flushes_multiple_hours(
         self, db_session: AsyncSession, redis_client: RedisClient,
@@ -330,7 +337,7 @@ class TestFlushAiUsage:
 
         assert result["keys_processed"] == 1
         assert result["total_cost_flushed"] == 0.005
-        assert result["keys_skipped"] == 1
+        assert result["keys_skipped_missing_user"] == 1
         assert any(
             record.levelno == logging.INFO and str(missing_user_id) in record.getMessage()
             for record in caplog.records
@@ -359,4 +366,70 @@ class TestFlushAiUsage:
         assert await redis_client.scan_keys("ai_stats:*") == []
         assert result["keys_processed"] == 0
         assert result["total_cost_flushed"] == 0.0
-        assert result["keys_skipped"] == 2
+        assert result["keys_skipped_missing_user"] == 2
+
+    async def test_current_hour_missing_user_survives_mixed_batch_flush(
+        self,
+        db_session: AsyncSession,
+        redis_client: RedisClient,
+    ) -> None:
+        """A current-hour key with no users row survives even while past-hour keys run."""
+        live_user = await _make_user(db_session)
+        past_missing_id = uuid4()
+        current_missing_id = uuid4()
+
+        live_past_key = _make_redis_key(str(live_user.id), _past_hour())
+        missing_past_key = _make_redis_key(str(past_missing_id), _past_hour())
+        missing_current_key = _make_redis_key(str(current_missing_id), _current_hour())
+
+        pipe = await redis_client.pipeline()
+        pipe.hincrbyfloat(live_past_key, "cost", 0.005)
+        pipe.hincrby(live_past_key, "count", 2)
+        pipe.hincrbyfloat(missing_past_key, "cost", 0.007)
+        pipe.hincrby(missing_past_key, "count", 4)
+        pipe.hincrbyfloat(missing_current_key, "cost", 0.009)
+        pipe.hincrby(missing_current_key, "count", 1)
+        await pipe.execute()
+
+        result = await flush_ai_usage(db_session, redis_client)
+
+        assert result["keys_processed"] == 1
+        assert result["keys_skipped_missing_user"] == 1
+        assert result["total_cost_flushed"] == 0.005
+        assert await redis_client.scan_keys("ai_stats:*") == [missing_current_key]
+
+        live_row = (await db_session.execute(
+            select(AiUsage).where(AiUsage.user_id == live_user.id),
+        )).scalar_one()
+        assert live_row.request_count == 2
+        missing_rows = (await db_session.execute(
+            select(AiUsage).where(
+                AiUsage.user_id.in_([past_missing_id, current_missing_id]),
+            ),
+        )).scalars().all()
+        assert missing_rows == []
+
+    async def test_malformed_past_hour_key_stays_in_redis_and_logs_key(
+        self,
+        db_session: AsyncSession,
+        redis_client: RedisClient,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        """Malformed past-hour keys remain in Redis, appear in warnings, and are not counted."""
+        malformed_key = f"ai_stats:not-a-uuid:{_past_hour()}:suggestions:openai/gpt-6-luna:platform"
+        pipe = await redis_client.pipeline()
+        pipe.hincrbyfloat(malformed_key, "cost", 0.003)
+        pipe.hincrby(malformed_key, "count", 1)
+        await pipe.execute()
+
+        with caplog.at_level(logging.WARNING, logger="tasks.ai_usage_flush"):
+            result = await flush_ai_usage(db_session, redis_client)
+
+        assert await redis_client.scan_keys("ai_stats:*") == [malformed_key]
+        assert any(
+            record.levelno == logging.WARNING and malformed_key in record.getMessage()
+            for record in caplog.records
+        )
+        assert result["keys_processed"] == 0
+        assert result["keys_skipped_missing_user"] == 0
+        assert result["total_cost_flushed"] == 0.0
