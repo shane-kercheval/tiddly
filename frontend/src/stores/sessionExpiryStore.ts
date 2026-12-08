@@ -18,8 +18,8 @@ interface SessionExpiryState {
    * from "session died mid-use" (stay mounted, raise the dialog).
    */
   deliberateLogout: boolean
-  /** The source document may survive a terminal navigation, so keep its result scoped to the deleted account. */
-  deletionConfirmation: { userId: string | null; leaving: boolean } | null
+  /** The source document can survive replacement. A failed replacement leaves the confirmation link usable. */
+  deletionConfirmation: { leaving: boolean } | null
   /** Keeps the Delete account page mounted through sign-out for the deleting sender only. */
   deletionPending: boolean
   /** Keep the sender after confirmed deletion to reject late 401s. Otherwise clear it when the attempt ends. */

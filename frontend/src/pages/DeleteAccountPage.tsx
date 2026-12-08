@@ -5,8 +5,12 @@ import { AppleRevocationInstructions } from '../components/AppleRevocationInstru
 import { isDevMode } from '../config'
 import { useAuthActions } from '../hooks/useAuthActions'
 import { usePageTitle } from '../hooks/usePageTitle'
-import { useSessionExpiryStore } from '../stores/sessionExpiryStore'
-import { runDeletionAttempt } from '../utils/accountDeletionAttempt'
+import {
+  clearDeletionFeedbackForIdentity,
+  observeDeletionPage,
+  runDeletionAttempt,
+  useDeletionAttemptStore,
+} from '../utils/accountDeletionAttempt'
 import { DELETE_ACCOUNT_PATH } from '../utils/accountDeletionSignals'
 
 const CONFIRMATION_WORD = 'DELETE'
@@ -32,8 +36,6 @@ function signInMethods(user: DeletionUser): string {
   if (user.passwordEnabled) methods.add('Email and password')
   return [...methods].join(', ') || 'Email verification code'
 }
-
-type Feedback = { kind: 'error' | 'status'; text: string; userId: string | null; focusInput?: boolean }
 
 function UnconfirmedDeletionMessage(): ReactNode {
   const heading = useRef<HTMLHeadingElement>(null)
@@ -72,115 +74,90 @@ function SignedInDeleteAccountPage(): ReactNode {
   const { user } = useUser()
   const clerk = useClerk()
   const { logout } = useAuthActions()
-  const deletionPending = useSessionExpiryStore((state) => state.deletionPending)
-  const deletingUserId = useSessionExpiryStore((state) => state.deletingUserId)
-  const activeAttempt = useRef<{ userId: string; lifetime: AbortController } | null>(null)
+  const attempt = useDeletionAttemptStore((state) => state.current)
+  const pageLifetime = useRef<AbortSignal | null>(null)
   const confirmationOwner = useRef<{ userId: string; email: string } | null>(null)
   const inputRef = useRef<HTMLInputElement>(null)
   const displayedId = user?.id ?? null
   const email = accountEmail(user)
   const [confirmation, setConfirmation] = useState({ userId: displayedId, email, text: '' })
-  const [feedback, setFeedback] = useState<Feedback | null>(null)
-  const [recovery, setRecovery] = useState<string | null>(null)
+  const [missingAccount, setMissingAccount] = useState(false)
   const identityMatches = confirmation.userId === displayedId && confirmation.email === email
   if (!identityMatches) {
     setConfirmation({ userId: displayedId, email, text: '' })
   }
   const confirmationText = identityMatches ? confirmation.text : ''
   const confirmed = email !== null && confirmationText.trim().toUpperCase() === CONFIRMATION_WORD
-  const busy = deletionPending && (displayedId === null || displayedId === deletingUserId)
-  const visibleFeedback = feedback?.userId === displayedId ? feedback : null
+  const holdingThroughSignOut = attempt?.status.kind === 'pending' || attempt?.status.kind === 'unconfirmed'
+  const liveId = clerk.user?.id ?? null
+  const status = attempt &&
+    (displayedId === attempt.userId || (displayedId === null && holdingThroughSignOut)) &&
+    (liveId === null || liveId === attempt.userId) ? attempt.status : null
+  const busy = status?.kind === 'pending'
+  const error = status?.kind === 'failed' ? status.message
+    : missingAccount && displayedId === null ? 'Could not read your signed-in account. Reload the page and try again.'
+    : ''
+  let announcement = ''
+  if (status?.kind === 'pending') {
+    announcement = 'Deleting account...'
+  } else if (status?.kind === 'cancelled') {
+    announcement = status.message
+  } else if (status?.kind === 'taken-over') {
+    const outcomeText = status.result === 'deleted' ? `${status.targetEmail} was deleted.`
+      : status.result === 'refused' ? `${status.targetEmail} was not deleted by this attempt.`
+      : `Deletion of ${status.targetEmail} could not be confirmed.`
+    announcement = `${outcomeText} ${email ? `You are now signed in as ${email}.` : 'This tab switched accounts during deletion.'}`
+  }
 
   useLayoutEffect(() => {
     const input = inputRef.current
-    if (visibleFeedback?.focusInput && !busy && input && !input.disabled) input.focus()
-  }, [busy, visibleFeedback])
+    if ((status?.kind === 'failed' || status?.kind === 'cancelled') && input && !input.disabled) input.focus()
+  }, [status])
 
   useEffect(() => {
+    const lifetime = new AbortController()
     const unsubscribe = clerk.addListener(({ user: liveUser }) => {
       const id = liveUser?.id ?? null
       if (confirmationOwner.current?.userId !== id || confirmationOwner.current?.email !== accountEmail(liveUser)) {
         confirmationOwner.current = null
         setConfirmation((previous) => previous.text ? { ...previous, text: '' } : previous)
       }
-      setFeedback((previous) => previous?.userId === id ? previous : null)
-      setRecovery((previous) => id === null || previous === id ? previous : null)
+      clearDeletionFeedbackForIdentity(id)
+      if (id !== null) setMissingAccount(false)
     })
+    const unsubscribeAttempt = useDeletionAttemptStore.subscribe(({ current }) => {
+      if (current && (clerk.user == null || clerk.user.id === current.userId) &&
+          ('disarm' in current.status && current.status.disarm)) {
+        confirmationOwner.current = null
+        setConfirmation((previous) => previous.text ? { ...previous, text: '' } : previous)
+      }
+    })
+    pageLifetime.current = lifetime.signal
+    observeDeletionPage(lifetime.signal)
     return () => {
+      unsubscribeAttempt()
       unsubscribe()
-      activeAttempt.current?.lifetime.abort()
+      lifetime.abort()
     }
   }, [clerk])
 
   const verify = useReverification((sendDelete: () => Promise<void>) => sendDelete())
 
-  function disarm(): void {
-    confirmationOwner.current = null
-    setConfirmation((previous) => ({ ...previous, text: '' }))
-  }
-
-  async function confirm(event: FormEvent<HTMLFormElement>): Promise<void> {
+  function confirm(event: FormEvent<HTMLFormElement>): void {
     event.preventDefault()
     if (!user) {
-      setFeedback({ userId: null, kind: 'error', text: 'Could not read your signed-in account. Reload the page and try again.' })
+      setMissingAccount(true)
       return
     }
-    const expiry = useSessionExpiryStore.getState()
-    if (!confirmed || !email || activeAttempt.current?.userId === user.id ||
-        (expiry.deletionPending && expiry.deletingUserId === user.id) ||
+    const lifetime = pageLifetime.current
+    if (!confirmed || !email || !lifetime || busy ||
         confirmationOwner.current?.userId !== user.id || confirmationOwner.current.email !== email ||
         clerk.user?.id !== user.id || accountEmail(clerk.user) !== email) return
 
-    const targetId = user.id
-    const lifetime = new AbortController()
-    const attempt = { userId: targetId, lifetime }
-    activeAttempt.current?.lifetime.abort()
-    activeAttempt.current = attempt
-    setFeedback(null)
-    const ownsPage = (): boolean => activeAttempt.current === attempt && !lifetime.signal.aborted
-    try {
-      const outcome = await runDeletionAttempt({
-        target: user, clerk, verify, pageLifetime: lifetime.signal,
-        disarm: () => { if (ownsPage()) disarm() },
-        showUnconfirmed: () => {
-          if (!ownsPage()) return
-          disarm()
-          setRecovery(targetId)
-        },
-      })
-      if (!ownsPage()) return
-      setRecovery(null)
-      const activeId = clerk.user?.id ?? null
-      if (outcome.kind === 'taken-over') {
-        if (activeId === null || activeId === targetId) return
-        const outcomeText = outcome.result === 'deleted' ? `${email} was deleted.`
-          : outcome.result === 'refused' ? `${email} was not deleted by this attempt.`
-          : `Deletion of ${email} could not be confirmed.`
-        const activeEmail = accountEmail(clerk.user)
-        const accountText = activeEmail ? `You are now signed in as ${activeEmail}.` : 'This tab switched accounts during deletion.'
-        setFeedback({ userId: activeId, kind: 'status', text: `${outcomeText} ${accountText}` })
-      } else if (outcome.kind === 'failed' || outcome.kind === 'cancelled') {
-        if (activeId !== null && activeId !== targetId) return
-        if (outcome.disarm) disarm()
-        setFeedback({
-          userId: activeId,
-          kind: outcome.kind === 'failed' ? 'error' : 'status',
-          text: outcome.message,
-          focusInput: true,
-        })
-      }
-    } catch {
-      if (!ownsPage() || (clerk.user != null && clerk.user.id !== targetId)) return
-      disarm()
-      setRecovery(targetId)
-    } finally {
-      if (activeAttempt.current === attempt) activeAttempt.current = null
-    }
+    void runDeletionAttempt({ target: user, targetEmail: email, clerk, verify, pageLifetime: lifetime })
   }
 
-  const isForDisplayedAccount = (targetId: string | null): boolean =>
-    (displayedId === null || displayedId === targetId) && (clerk.user == null || clerk.user.id === targetId)
-  if (recovery && isForDisplayedAccount(recovery)) {
+  if (status?.kind === 'unconfirmed') {
     return <UnconfirmedDeletionMessage />
   }
 
@@ -222,7 +199,7 @@ function SignedInDeleteAccountPage(): ReactNode {
 
       <AppleRevocationInstructions />
 
-      <form onSubmit={(event) => void confirm(event)} className="space-y-3">
+      <form onSubmit={confirm} className="space-y-3">
         <label htmlFor="delete-confirmation" className="block text-sm font-medium text-gray-900">
           Type {CONFIRMATION_WORD} to confirm
         </label>
@@ -244,11 +221,11 @@ function SignedInDeleteAccountPage(): ReactNode {
           spellCheck={false}
           className="block min-h-11 w-full rounded-lg border border-gray-300 px-3 text-base sm:max-w-xs"
         />
-        <p role="alert" className={visibleFeedback?.kind === 'error' ? 'break-words rounded-lg bg-red-50 p-3 text-sm text-red-900' : 'sr-only'}>
-          {visibleFeedback?.kind === 'error' ? visibleFeedback.text : ''}
+        <p role="alert" className={error ? 'break-words rounded-lg bg-red-50 p-3 text-sm text-red-900' : 'sr-only'}>
+          {error}
         </p>
-        <p role="status" className={visibleFeedback?.kind === 'status' ? 'break-words text-sm text-gray-700' : 'sr-only'}>
-          {busy ? 'Deleting account...' : visibleFeedback?.kind === 'status' ? visibleFeedback.text : ''}
+        <p role="status" className={announcement && !busy ? 'break-words text-sm text-gray-700' : 'sr-only'}>
+          {announcement}
         </p>
         <button
           type="submit"

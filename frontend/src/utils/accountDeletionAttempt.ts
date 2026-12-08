@@ -1,5 +1,6 @@
 import { isClerkAPIResponseError, isReverificationCancelledError } from '@clerk/clerk-react/errors'
 import { isValidBrowserOnline } from '@clerk/shared/browser'
+import { create } from 'zustand'
 import { useSessionExpiryStore } from '../stores/sessionExpiryStore'
 import { runAccountDeletedTeardown, type AccountDeletionClerk } from './accountDeletedTeardown'
 import { accountDeletionEvidence } from './accountDeletionSignals'
@@ -19,17 +20,46 @@ type DeletionOutcome =
   | { kind: 'failed' | 'cancelled'; message: string; disarm?: boolean }
   | { kind: 'taken-over'; result: 'deleted' | 'refused' | 'unconfirmed' }
 
+type AttemptStatus =
+  | { kind: 'pending'; disarm?: boolean }
+  | Exclude<DeletionOutcome, { kind: 'deleted' | 'taken-over' }>
+  | { kind: 'taken-over'; result: 'deleted' | 'refused' | 'unconfirmed'; targetEmail: string }
+
+interface DeletionAttemptView {
+  owner: symbol
+  userId: string | null
+  status: AttemptStatus
+}
+
+export const useDeletionAttemptStore = create<{ current: DeletionAttemptView | null }>(() => ({
+  current: null,
+}))
+
 interface AttemptOptions {
   target: DeletionTarget
+  targetEmail: string
   clerk: DeletionClerk
   verify: (sendDelete: () => Promise<void>) => Promise<unknown>
   pageLifetime: AbortSignal
-  disarm: () => void
-  showUnconfirmed: () => void
 }
 
 const EVIDENCE_WAIT_MS = 2000
 let holdOwner: symbol | undefined
+let mountedPage: AbortSignal | undefined
+
+export function observeDeletionPage(signal: AbortSignal): void {
+  mountedPage = signal
+  signal.addEventListener('abort', () => {
+    if (mountedPage === signal) mountedPage = undefined
+  }, { once: true })
+}
+
+export function clearDeletionFeedbackForIdentity(userId: string | null): void {
+  const { current } = useDeletionAttemptStore.getState()
+  if (current && current.owner !== holdOwner && current.userId !== userId) {
+    useDeletionAttemptStore.setState({ current: null })
+  }
+}
 
 function hasDeletionEvidence(
   clerk: DeletionClerk, targetId: string, backendConfirmed: boolean, acceptClerkState: boolean,
@@ -55,20 +85,43 @@ async function waitForEvidence(evidence: Promise<void>): Promise<void> {
   }
 }
 
+async function waitForRecovery(evidence: Promise<void>, page: AbortSignal): Promise<void> {
+  if (page.aborted) return
+  const departed = deferred<void>()
+  const onDeparture = (): void => departed.resolve()
+  page.addEventListener('abort', onDeparture)
+  try {
+    await Promise.race([evidence, departed.promise])
+  } finally {
+    page.removeEventListener('abort', onDeparture)
+  }
+}
+
 class VerificationInterrupted extends Error {}
 
 export async function runDeletionAttempt({
-  target, clerk, verify, pageLifetime, disarm, showUnconfirmed,
-}: AttemptOptions): Promise<DeletionOutcome> {
-  if (!window.navigator.onLine) {
-    return { kind: 'failed', message: "You're offline. Reconnect to the internet before deleting your account." }
+  target, targetEmail, clerk, verify, pageLifetime,
+}: AttemptOptions): Promise<void> {
+  const expiry = useSessionExpiryStore.getState()
+  if (pageLifetime.aborted || (expiry.deletionPending && expiry.deletingUserId === target.id)) return
+
+  const attempt = Symbol()
+  useDeletionAttemptStore.setState({ current: { owner: attempt, userId: target.id, status: { kind: 'pending' } } })
+  function publish(status: AttemptStatus | null, userId: string | null = target.id): void {
+    if (useDeletionAttemptStore.getState().current?.owner === attempt) {
+      useDeletionAttemptStore.setState({ current: status && { owner: attempt, userId, status } })
+    }
   }
 
-  const expiry = useSessionExpiryStore.getState()
-  const attempt = Symbol()
+  if (!window.navigator.onLine) {
+    publish({ kind: 'failed', message: "You're offline. Reconnect to the internet before deleting your account." })
+    return
+  }
+
   const evidence = deferred<void>()
   const verificationInterrupted = deferred<void>()
-  const recoveryEnded = deferred<void>()
+  const takeover = deferred<void>()
+  const evidenceOrTakeover = Promise.race([evidence.promise, takeover.promise])
   let phase: 'request' | 'verification' | 'retry' | 'settled' = 'request'
   let anotherAccountWasActive = false
   let backendConfirmed = false
@@ -85,15 +138,13 @@ export async function runDeletionAttempt({
     holdOwner === attempt && useSessionExpiryStore.getState().deletingUserId === target.id
 
   function observe(): void {
+    // Leaving the route can close a verification prompt, but cannot recall a request Clerk already received.
     if (phase === 'verification' && !canVerify()) {
       phase = 'settled'
       verificationInterrupted.resolve()
     }
     if (hasEvidence()) evidence.resolve()
-    if (pageLifetime.aborted || tookOver()) {
-      // The route can remount before a sent Clerk request settles. Only the owning attempt can clear its hold.
-      recoveryEnded.resolve()
-    }
+    if (tookOver()) takeover.resolve()
   }
 
   async function sendDelete(): Promise<void> {
@@ -129,7 +180,10 @@ export async function runDeletionAttempt({
       if (result.kind === 'rejected') {
         const { error } = result
         if (error instanceof VerificationInterrupted) {
-          return { kind: 'cancelled', message: 'You were signed out before verification finished. Reload this page to check your account.', disarm: true }
+          const message = pageLifetime.aborted
+            ? 'Verification was canceled. Your account was not deleted.'
+            : 'You were signed out before verification finished. Reload this page to check your account.'
+          return { kind: 'cancelled', message, disarm: true }
         }
         if (error && isReverificationCancelledError(error)) {
           return { kind: 'cancelled', message: 'Verification was canceled. Your account was not deleted.' }
@@ -141,8 +195,8 @@ export async function runDeletionAttempt({
             message: detail?.longMessage || detail?.message || 'Could not delete your account right now. Please try again.',
           }
         }
-        if (!pageLifetime.aborted && !tookOver()) disarm()
-        await waitForEvidence(Promise.race([evidence.promise, recoveryEnded.promise]))
+        publish({ kind: 'pending', disarm: true })
+        await waitForEvidence(evidenceOrTakeover)
       } else if (result.kind === 'resolved') {
         // A retry that needs verification again resolves to Clerk's error wrapper.
         if (typeof result.value === 'object' && result.value !== null && 'clerk_error' in result.value) {
@@ -150,18 +204,19 @@ export async function runDeletionAttempt({
         }
         // Clerk can resolve a failed fetch when it cannot confirm the browser is online.
         acceptClerkState = isValidBrowserOnline()
-        if (acceptClerkState) {
-          observe()
-          await waitForEvidence(Promise.race([evidence.promise, recoveryEnded.promise]))
-        }
+        if (!acceptClerkState) publish({ kind: 'unconfirmed' })
+        observe()
+        await waitForEvidence(evidenceOrTakeover)
       }
     }
 
     const confirmedWithinWait = hasEvidence()
     acceptClerkState = false
-    if (!confirmedWithinWait && !pageLifetime.aborted && !tookOver()) {
-      showUnconfirmed()
-      await Promise.race([evidence.promise, recoveryEnded.promise])
+    // Keep listening past the deadline only while the recovery message has a page to display it.
+    if (!confirmedWithinWait && mountedPage && !tookOver()) {
+      const recoveryPage = mountedPage
+      publish({ kind: 'unconfirmed' })
+      await waitForRecovery(evidenceOrTakeover, recoveryPage)
     }
     const deleted = confirmedWithinWait || hasEvidence()
     if (tookOver()) return { kind: 'taken-over', result: deleted ? 'deleted' : 'unconfirmed' }
@@ -195,7 +250,10 @@ export async function runDeletionAttempt({
     if ((outcome.kind === 'failed' || outcome.kind === 'cancelled') && tookOver()) {
       outcome = { kind: 'taken-over', result: 'refused' }
     }
-    return outcome
+  } catch {
+    outcome = tookOver()
+      ? { kind: 'taken-over', result: 'unconfirmed' }
+      : { kind: 'unconfirmed' }
   } finally {
     phase = 'settled'
     pageLifetime.removeEventListener('abort', observe)
@@ -209,5 +267,24 @@ export async function runDeletionAttempt({
       }
     }
     if (holdOwner === attempt) holdOwner = undefined
+
+    const activeId = clerk.user?.id ?? null
+    switch (outcome.kind) {
+      case 'deleted':
+        publish(null)
+        break
+      case 'taken-over':
+        if (activeId !== null && activeId !== target.id) {
+          publish({ ...outcome, targetEmail }, activeId)
+        } else {
+          publish(null)
+        }
+        break
+      case 'unconfirmed':
+        publish(outcome)
+        break
+      default:
+        publish(outcome, activeId)
+    }
   }
 }

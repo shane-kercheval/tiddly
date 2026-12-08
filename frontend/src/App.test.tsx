@@ -294,6 +294,7 @@ describe('App', () => {
 
       expect(window.location.pathname).toBe(path)
       expect(screen.getByRole('heading', { name: 'Account deleted' })).toHaveFocus()
+      expect(document.title).toBe('Account deleted - Tiddly')
       expect(screen.getByRole('link', { name: 'Open the confirmation page' })).toHaveAttribute('href', '/account-deleted')
       expect(screen.queryByTestId('session-expiry-guard')).not.toBeInTheDocument()
     } finally {
@@ -322,8 +323,8 @@ describe('App', () => {
     try {
       await navigateBrowser('/')
       await act(async () => { await runAccountDeletedTeardown({ targetUserId: 'userA', clerk }) })
-      expect(screen.getByRole('heading', { name: 'Account deleted' })).toHaveFocus()
-      expect(useSessionExpiryStore.getState().deletionConfirmation).toEqual({ userId: 'userA', leaving: true })
+      expect(screen.getByRole('heading', { name: 'Account deleted' })).not.toHaveFocus()
+      expect(useSessionExpiryStore.getState().deletionConfirmation).toEqual({ leaving: true })
 
       act(() => {
         clerk.user = { id: 'userB' }

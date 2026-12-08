@@ -359,7 +359,7 @@ describe('useUnsavedChangesWarning', () => {
     })
 
     it('still blocks in-app navigation while the document replacement is pending', async () => {
-      useSessionExpiryStore.setState({ deletionConfirmation: { userId: 'userA', leaving: true } })
+      useSessionExpiryStore.setState({ deletionConfirmation: { leaving: true } })
       const router = renderWithRouter()
       await act(async () => {
         await router.navigate('/account-deleted')

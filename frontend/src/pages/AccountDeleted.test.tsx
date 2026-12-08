@@ -10,7 +10,7 @@ describe('AccountDeleted', () => {
   })
 
   it("does not clear another attempt's terminal state on mount", () => {
-    const confirmation = { userId: 'userA', leaving: true }
+    const confirmation = { leaving: true }
     useSessionExpiryStore.setState({ deletionConfirmation: confirmation })
 
     render(

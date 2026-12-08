@@ -83,7 +83,7 @@ function RootLayout(): ReactNode {
   return (
     <AuthProvider>
       <Toaster position="top-right" />
-      {deletionConfirmation ? <AccountDeletionNotice /> : (
+      {deletionConfirmation ? <AccountDeletionNotice leaving={deletionConfirmation.leaving} /> : (
         <>
           <SessionExpiryGuard />
           <Suspense fallback={<LoadingSpinnerPage />}>

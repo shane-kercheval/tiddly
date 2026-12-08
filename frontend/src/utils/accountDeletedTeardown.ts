@@ -40,7 +40,7 @@ export function runAccountDeletedTeardown({
   if (!canTearDown()) return false
 
   const expiry = useSessionExpiryStore.getState()
-  let confirmation = { userId: targetUserId, leaving: true }
+  let confirmation = { leaving: true }
   let unsubscribe: (() => void) | undefined
   function stopObserving(): void {
     window.removeEventListener('pagehide', abandon)

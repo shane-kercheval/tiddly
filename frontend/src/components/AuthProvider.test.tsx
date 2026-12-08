@@ -231,7 +231,7 @@ describe('AuthProvider', () => {
       expect(mockSignOut).not.toHaveBeenCalled()
       expect(mockReplaceLocation).toHaveBeenCalledExactlyOnceWith('/account-deleted')
       expect(useSessionExpiryStore.getState()).toMatchObject({
-        deletionConfirmation: { userId: null, leaving: false },
+        deletionConfirmation: { leaving: false },
       })
       expect(mockNavigate).not.toHaveBeenCalled()
     })
