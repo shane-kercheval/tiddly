@@ -43,25 +43,37 @@ function AuthErrorDisplay({ message }: { message: string }): ReactNode {
  *   in-place re-auth dialog.
  */
 function AuthenticatedRoute(): ReactNode {
-  const { isAuthenticated, isLoading, error } = useAuthStatus()
+  const { isAuthenticated, isLoading, error, userId } = useAuthStatus()
   const location = useLocation()
   const markExpired = useSessionExpiryStore((state) => state.markExpired)
   const deliberateLogout = useSessionExpiryStore((state) => state.deliberateLogout)
+  const deletionPending = useSessionExpiryStore((state) => state.deletionPending)
+  const deletingUserId = useSessionExpiryStore((state) => state.deletingUserId)
   // Sticky "has been signed in during this mount" — render-adjust pattern,
   // so the became-signed-out decision is available in the same render.
   const [wasAuthenticated, setWasAuthenticated] = useState(isAuthenticated)
+  const [lastUserId, setLastUserId] = useState(isAuthenticated ? userId : null)
+  if (isAuthenticated && userId !== null && userId !== lastUserId) {
+    setLastUserId(userId)
+  }
   if (isAuthenticated && !wasAuthenticated) {
     setWasAuthenticated(true)
   }
 
+  const holdingForDeletion =
+    deletionPending && deletingUserId !== null && lastUserId === deletingUserId
   const sessionDiedMidUse =
-    !isAuthenticated && wasAuthenticated && !deliberateLogout
+    !isAuthenticated && wasAuthenticated && !deliberateLogout && !holdingForDeletion
 
   useEffect(() => {
     if (sessionDiedMidUse) {
       markExpired()
     }
   }, [sessionDiedMidUse, markExpired])
+
+  if (holdingForDeletion) {
+    return <Outlet />
+  }
 
   if (isLoading) {
     return <LoadingSpinnerPage label="Authenticating..." />

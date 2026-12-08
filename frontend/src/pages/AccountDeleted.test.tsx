@@ -6,7 +6,7 @@ import { useSessionExpiryStore } from '../stores/sessionExpiryStore'
 
 describe('AccountDeleted', () => {
   afterEach(() => {
-    useSessionExpiryStore.setState({ accountDeleted: false })
+    useSessionExpiryStore.setState({ accountDeleted: false, deletionPending: false, deletingUserId: null })
   })
 
   it('consumes the terminal blocker exemption on mount (one-shot)', () => {
@@ -25,7 +25,15 @@ describe('AccountDeleted', () => {
     expect(useSessionExpiryStore.getState().accountDeleted).toBe(false)
   })
 
-  it('renders a terminal message and only a homepage link (no re-auth path)', () => {
+  it('ends the route hold on mount without forgetting the deleted sender', () => {
+    useSessionExpiryStore.setState({ deletionPending: true, deletingUserId: 'userA' })
+    render(<MemoryRouter><AccountDeleted /></MemoryRouter>)
+    expect(useSessionExpiryStore.getState()).toMatchObject({
+      deletionPending: false, deletingUserId: 'userA',
+    })
+  })
+
+  it('renders a terminal message, Apple instructions and a homepage link, without a re-auth path', () => {
     render(
       <MemoryRouter>
         <AccountDeleted />
@@ -36,6 +44,8 @@ describe('AccountDeleted', () => {
     screen.getByRole('heading', { name: /account deleted/i })
     screen.getByText(/your tiddly account has been deleted/i)
 
+    expect(screen.getByRole('link', { name: 'Apple Support instructions' }))
+      .toHaveAttribute('href', 'https://support.apple.com/en-us/102571')
     const home = screen.getByRole('link', { name: /return to homepage/i })
     expect(home.getAttribute('href')).toBe('/')
 

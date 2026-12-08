@@ -63,6 +63,8 @@ describe('ProtectedRoute', () => {
       expired: false,
       deliberateLogout: false,
       pending: [],
+      deletionPending: false,
+      deletingUserId: null,
     })
     mockAuthStatus = {
       isAuthenticated: true,
@@ -159,6 +161,39 @@ describe('ProtectedRoute', () => {
     expect(screen.getByTestId('landing-hash').textContent).toBe('')
     expect(screen.getByTestId('landing-state').textContent).toBe('null')
     expect(useSessionExpiryStore.getState().expired).toBe(false)
+  })
+
+  it('holds the deleting account even when terminal logout begins', () => {
+    mockAuthStatus = { ...mockAuthStatus, userId: 'userA' }
+    const tree = (): React.ReactElement => (
+      <MemoryRouter initialEntries={['/app']}><AppTree /></MemoryRouter>
+    )
+    const { rerender } = render(tree())
+    act(() => useSessionExpiryStore.setState({ deletionPending: true, deletingUserId: 'userA' }))
+
+    mockAuthStatus = { ...mockAuthStatus, isAuthenticated: false, userId: null }
+    rerender(tree())
+    expect(screen.getByText('app-content')).toBeInTheDocument()
+    expect(useSessionExpiryStore.getState().expired).toBe(false)
+
+    act(() => useSessionExpiryStore.getState().beginDeliberateLogout())
+    expect(screen.getByText('app-content')).toBeInTheDocument()
+    expect(screen.queryByText('landing-page')).not.toBeInTheDocument()
+    expect(useSessionExpiryStore.getState().expired).toBe(false)
+  })
+
+  it("raises expiry when B loses its session while A's deletion is pending", () => {
+    useSessionExpiryStore.setState({ deletionPending: true, deletingUserId: 'userA' })
+    mockAuthStatus = { ...mockAuthStatus, userId: 'userB' }
+    const tree = (): React.ReactElement => (
+      <MemoryRouter initialEntries={['/app']}><AppTree /></MemoryRouter>
+    )
+    const { rerender } = render(tree())
+    mockAuthStatus = { ...mockAuthStatus, isAuthenticated: false, userId: null }
+    rerender(tree())
+
+    expect(screen.getByText('app-content')).toBeInTheDocument()
+    expect(useSessionExpiryStore.getState().expired).toBe(true)
   })
 
   it('shows the loading spinner while auth initializes', () => {

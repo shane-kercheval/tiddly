@@ -7,7 +7,7 @@ import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { useSessionExpiryStore } from './sessionExpiryStore'
 
 function resetStore(): void {
-  useSessionExpiryStore.setState({ expired: false, deliberateLogout: false, pending: [] })
+  useSessionExpiryStore.setState({ expired: false, deliberateLogout: false, pending: [], deletionPending: false, deletingUserId: null })
 }
 
 describe('sessionExpiryStore', () => {
@@ -68,6 +68,37 @@ describe('sessionExpiryStore', () => {
     expect(useSessionExpiryStore.getState().deliberateLogout).toBe(true)
     useSessionExpiryStore.getState().clearDeliberateLogout()
     expect(useSessionExpiryStore.getState().deliberateLogout).toBe(false)
+  })
+
+  it('retains the deleting sender across expiry reset and successful completion', () => {
+    const store = useSessionExpiryStore.getState()
+    store.beginDeletion('userA')
+    store.reset()
+    expect(useSessionExpiryStore.getState()).toMatchObject({
+      deletionPending: true, deletingUserId: 'userA',
+    })
+    store.finishDeletion()
+    expect(useSessionExpiryStore.getState()).toMatchObject({
+      deletionPending: false, deletingUserId: 'userA',
+    })
+    store.beginDeletion('userB')
+    store.cancelDeletion()
+    expect(useSessionExpiryStore.getState()).toMatchObject({
+      deletionPending: false, deletingUserId: null,
+    })
+  })
+
+  it('rejects a 401 from the deleting sender without parking it', async () => {
+    useSessionExpiryStore.setState({ deletionPending: true, deletingUserId: 'userA' })
+    const store = useSessionExpiryStore.getState()
+    const retry = vi.fn()
+    const error = new Error('401')
+    const result = expect(store.parkRequest(retry, error, 'userA')).rejects.toBe(error)
+
+    expect(useSessionExpiryStore.getState().expired).toBe(false)
+    expect(useSessionExpiryStore.getState().pending).toHaveLength(0)
+    expect(retry).not.toHaveBeenCalled()
+    await result
   })
 
   it('reset (deliberate logout) drops everything and fails parked requests', async () => {

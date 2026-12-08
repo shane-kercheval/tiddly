@@ -107,7 +107,7 @@ export interface PolicyVersions {
  */
 export function setupAuthInterceptor(
   getAccessToken: GetAccessTokenFn,
-  onAccountDeleted: () => void,
+  onAccountDeleted: (senderUserId: string | null) => void | Promise<void>,
   getActiveUserId: () => string | null,
 ): () => void {
   refreshPromise = null
@@ -153,37 +153,23 @@ export function setupAuthInterceptor(
     (response) => response,
     async (error: AxiosError) => {
       if (error.response?.status === 401 && !isDevMode) {
-        // Terminal deleted-account 401 (M8): the token is valid but its account
-        // was deleted, so refresh/retry/re-auth can never succeed. Bypass the
-        // expiry path entirely — hand off to the seam's teardown (once, shared
-        // across concurrent 401s) and reject. Match the stable error_code, not
-        // the human-readable detail.
+        const sender = (error.config as { _senderUserId?: string | null } | undefined)?._senderUserId ?? null
+        if (sender !== null && sender === useSessionExpiryStore.getState().deletingUserId) {
+          return Promise.reject(error)
+        }
+        // Match the stable error code, not the human-readable detail.
         const errorCode = (error.response.data as { error_code?: string } | undefined)?.error_code
         if (errorCode === 'account_deleted') {
-          // Cross-account guard: a deleted account's response can arrive after a
-          // DIFFERENT account has become active in this browser. Running teardown
-          // then would sign out and wipe the wrong (live) account, so tear down
-          // only when the response's identity is still the active one (or nobody
-          // is signed in). This does NOT change the browser-wide clear for the
-          // active account's own deletion (see AuthProvider / utils/drafts).
-          const sender = (error.config as { _senderUserId?: string | null } | undefined)?._senderUserId ?? null
+          // A late response must not sign out a different or unverifiable active account.
           const current = getActiveUserId()
-          // Fail closed: tear down only when nobody is signed in, or the response
-          // provably belongs to the still-active identity. A live user with a
-          // different-or-unverifiable sender is left untouched.
           if (current !== null && sender !== current) {
             return Promise.reject(error)
           }
           if (!handledSubjects.has(sender)) {
-            // Run synchronously so the guard check and the destructive teardown
-            // are atomic — no microtask gap in which the active identity could
-            // change before teardown fires. The Set still dedups concurrent 401s
-            // (each is a separate event that sees this synchronous add()). On
-            // failure, un-mark so a later response for this identity can retry
-            // instead of being latched off permanently.
+            // Latch before invoking teardown so concurrent 401s cannot both start it.
             handledSubjects.add(sender)
             try {
-              onAccountDeleted()
+              await onAccountDeleted(sender)
             } catch (err) {
               handledSubjects.delete(sender)
               console.warn(
@@ -206,6 +192,10 @@ export function setupAuthInterceptor(
               })
             }
             const token = await refreshPromise
+            // Deletion can start while the token refresh is in flight.
+            if (sender !== null && sender === useSessionExpiryStore.getState().deletingUserId) {
+              return Promise.reject(error)
+            }
             if (token) {
               requestConfig.headers = requestConfig.headers ?? {}
               requestConfig.headers.Authorization = `Bearer ${token}`
@@ -235,6 +225,7 @@ export function setupAuthInterceptor(
               return api.request(requestConfig)
             },
             error,
+            sender,
           )
         }
       }

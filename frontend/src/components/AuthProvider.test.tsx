@@ -151,7 +151,7 @@ describe('AuthProvider', () => {
     })
 
     /** Render and return the onAccountDeleted callback the interceptor was wired with. */
-    async function getOnAccountDeleted(): Promise<() => void> {
+    async function getOnAccountDeleted(): Promise<(sender: string | null) => void | Promise<void>> {
       render(
         <MemoryRouter>
           <AuthProvider><div /></AuthProvider>
@@ -160,8 +160,30 @@ describe('AuthProvider', () => {
       await waitFor(() => expect(setupAuthInterceptor).toHaveBeenCalled())
       const fn = vi.mocked(setupAuthInterceptor).mock.calls[0]?.[1]
       expect(fn).toBeTypeOf('function')
-      return fn as () => void
+      if (!fn) throw new Error('Interceptor was not installed')
+      return fn
     }
+
+    it('protects a different active identity and tears down for the matching sender', async () => {
+      vi.mocked(useClerk).mockReturnValue({
+        ...vi.mocked(useClerk)(),
+        user: { id: 'userB' },
+      } as ReturnType<typeof useClerk>)
+
+      const onAccountDeleted = await getOnAccountDeleted()
+      await onAccountDeleted('userA')
+      expect(useSessionExpiryStore.getState().accountDeleted).toBe(false)
+      expect(useSessionExpiryStore.getState().deliberateLogout).toBe(false)
+      expect(queryClient.clear).not.toHaveBeenCalled()
+      expect(mockNavigate).not.toHaveBeenCalled()
+      expect(mockSignOut).not.toHaveBeenCalled()
+
+      await onAccountDeleted('userB')
+      expect(useSessionExpiryStore.getState().accountDeleted).toBe(true)
+      expect(queryClient.clear).toHaveBeenCalledTimes(1)
+      expect(mockNavigate).toHaveBeenCalledWith('/account-deleted', { replace: true })
+      expect(mockSignOut).toHaveBeenCalledWith({ redirectUrl: '/account-deleted' })
+    })
 
     it("clears the deleted user's BYOK keys + drafts + reading-mode cache and navigates to the terminal page", async () => {
       useAIStore.getState().setApiKey('suggestions', 'sk-secret')
@@ -169,7 +191,7 @@ describe('AuthProvider', () => {
       writeReadingMode('note-x', true)
 
       const onAccountDeleted = await getOnAccountDeleted()
-      onAccountDeleted()
+      await onAccountDeleted(null)
 
       // Terminal flag set (exempts the unsaved-changes blocker) before navigation.
       expect(useSessionExpiryStore.getState().accountDeleted).toBe(true)
@@ -186,7 +208,7 @@ describe('AuthProvider', () => {
       mockSignOut.mockRejectedValueOnce(new Error('signout failed'))
 
       const onAccountDeleted = await getOnAccountDeleted()
-      onAccountDeleted()
+      await onAccountDeleted(null)
 
       expect(mockNavigate).toHaveBeenCalledWith('/account-deleted', { replace: true })
     })
@@ -197,7 +219,7 @@ describe('AuthProvider', () => {
       })
 
       const onAccountDeleted = await getOnAccountDeleted()
-      onAccountDeleted()
+      await onAccountDeleted(null)
 
       expect(mockNavigate).toHaveBeenCalledWith('/account-deleted', { replace: true })
     })
