@@ -1,14 +1,27 @@
 """Tests for AI usage flush task."""
+import logging
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from uuid import uuid4
 
+import pytest
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.redis import RedisClient
 from models.ai_usage import AiUsage
+from models.user import User
 from tasks.ai_usage_flush import _parse_key, flush_ai_usage
+
+
+async def _make_user(db_session: AsyncSession) -> User:
+    user = User(
+        external_auth_id=f"flush-test-{uuid4()}",
+        email=f"flush-{uuid4()}@test.com",
+    )
+    db_session.add(user)
+    await db_session.flush()
+    return user
 
 
 def _make_redis_key(
@@ -70,7 +83,8 @@ class TestFlushAiUsage:
     async def test_flushes_past_hour_to_db(
         self, db_session: AsyncSession, redis_client: RedisClient,
     ) -> None:
-        user_id = uuid4()
+        user = await _make_user(db_session)
+        user_id = user.id
         hour = _past_hour()
         key = _make_redis_key(str(user_id), hour)
 
@@ -96,7 +110,8 @@ class TestFlushAiUsage:
     async def test_does_not_flush_current_hour(
         self, db_session: AsyncSession, redis_client: RedisClient,
     ) -> None:
-        user_id = uuid4()
+        user = await _make_user(db_session)
+        user_id = user.id
         key = _make_redis_key(str(user_id), _current_hour())
 
         pipe = await redis_client.pipeline()
@@ -115,7 +130,8 @@ class TestFlushAiUsage:
         self, db_session: AsyncSession, redis_client: RedisClient,
     ) -> None:
         """Handles skipped hours — all past hours flushed in one run."""
-        user_id = uuid4()
+        user = await _make_user(db_session)
+        user_id = user.id
         for hours_ago in [1, 2, 3]:
             hour = _past_hour(hours_ago)
             key = _make_redis_key(str(user_id), hour)
@@ -135,7 +151,8 @@ class TestFlushAiUsage:
     async def test_deletes_redis_keys_after_flush(
         self, db_session: AsyncSession, redis_client: RedisClient,
     ) -> None:
-        user_id = uuid4()
+        user = await _make_user(db_session)
+        user_id = user.id
         key = _make_redis_key(str(user_id), _past_hour())
 
         pipe = await redis_client.pipeline()
@@ -143,7 +160,13 @@ class TestFlushAiUsage:
         pipe.hincrby(key, "count", 1)
         await pipe.execute()
 
-        await flush_ai_usage(db_session, redis_client)
+        result = await flush_ai_usage(db_session, redis_client)
+        assert result["keys_processed"] == 1
+
+        row = (await db_session.execute(
+            select(AiUsage).where(AiUsage.user_id == user_id),
+        )).scalar_one()
+        assert row.request_count == 1
 
         keys = await redis_client.scan_keys(f"ai_stats:{user_id}:*")
         assert len(keys) == 0
@@ -159,7 +182,8 @@ class TestFlushAiUsage:
         self, db_session: AsyncSession, redis_client: RedisClient,
     ) -> None:
         """Re-running flush with same data produces same DB state (SET not INCREMENT)."""
-        user_id = uuid4()
+        user = await _make_user(db_session)
+        user_id = user.id
         hour = _past_hour()
         key = _make_redis_key(str(user_id), hour)
 
@@ -188,7 +212,8 @@ class TestFlushAiUsage:
         self, db_session: AsyncSession, redis_client: RedisClient,
     ) -> None:
         """Keys with zero cost get null total_cost in DB."""
-        user_id = uuid4()
+        user = await _make_user(db_session)
+        user_id = user.id
         key = _make_redis_key(str(user_id), _past_hour())
 
         # Write count but no cost (simulates cost=None scenario where
@@ -209,7 +234,8 @@ class TestFlushAiUsage:
         self, db_session: AsyncSession, redis_client: RedisClient,
     ) -> None:
         """cost=0.0 means 'free call', distinct from None ('cost unknown')."""
-        user_id = uuid4()
+        user = await _make_user(db_session)
+        user_id = user.id
         key = _make_redis_key(str(user_id), _past_hour())
 
         pipe = await redis_client.pipeline()
@@ -231,8 +257,8 @@ class TestFlushAiUsage:
     ) -> None:
         hour = _past_hour()
         for _ in range(2):
-            user_id = uuid4()
-            key = _make_redis_key(str(user_id), hour)
+            user = await _make_user(db_session)
+            key = _make_redis_key(str(user.id), hour)
             pipe = await redis_client.pipeline()
             pipe.hincrbyfloat(key, "cost", 0.001)
             pipe.hincrby(key, "count", 1)
@@ -244,7 +270,8 @@ class TestFlushAiUsage:
     async def test_different_use_cases_separate_rows(
         self, db_session: AsyncSession, redis_client: RedisClient,
     ) -> None:
-        user_id = uuid4()
+        user = await _make_user(db_session)
+        user_id = user.id
         hour = _past_hour()
 
         for use_case in ["suggestions", "chat"]:
@@ -262,3 +289,74 @@ class TestFlushAiUsage:
         assert len(rows) == 2
         use_cases = {r.use_case for r in rows}
         assert use_cases == {"suggestions", "chat"}
+
+    async def test_skips_deleted_user_bucket_and_deletes_redis_key(
+        self,
+        db_session: AsyncSession,
+        redis_client: RedisClient,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        """A past-hour bucket for a missing user is skipped, logged at INFO, and deleted."""
+        live_user = await _make_user(db_session)
+        missing_user_id = uuid4()
+        hour = _past_hour()
+
+        live_key = _make_redis_key(str(live_user.id), hour)
+        missing_key = _make_redis_key(str(missing_user_id), hour)
+
+        pipe = await redis_client.pipeline()
+        pipe.hincrbyfloat(live_key, "cost", 0.005)
+        pipe.hincrby(live_key, "count", 3)
+        pipe.hincrbyfloat(missing_key, "cost", 0.012)
+        pipe.hincrby(missing_key, "count", 5)
+        await pipe.execute()
+
+        with caplog.at_level(logging.INFO, logger="tasks.ai_usage_flush"):
+            result = await flush_ai_usage(db_session, redis_client)
+
+        missing_rows = (await db_session.execute(
+            select(AiUsage).where(AiUsage.user_id == missing_user_id),
+        )).scalars().all()
+        assert missing_rows == []
+
+        live_row = (await db_session.execute(
+            select(AiUsage).where(AiUsage.user_id == live_user.id),
+        )).scalar_one()
+        assert live_row.request_count == 3
+        assert live_row.total_cost == Decimal("0.005")
+
+        remaining_keys = await redis_client.scan_keys("ai_stats:*")
+        assert remaining_keys == []
+
+        assert result["keys_processed"] == 1
+        assert result["total_cost_flushed"] == 0.005
+        assert result["keys_skipped"] == 1
+        assert any(
+            record.levelno == logging.INFO and str(missing_user_id) in record.getMessage()
+            for record in caplog.records
+        )
+
+    async def test_only_deleted_user_buckets_skips_all_and_deletes_keys(
+        self,
+        db_session: AsyncSession,
+        redis_client: RedisClient,
+    ) -> None:
+        """When every past-hour bucket is orphaned, no rows are written and all keys go."""
+        missing_user_id = uuid4()
+        for hours_ago in [1, 2]:
+            key = _make_redis_key(str(missing_user_id), _past_hour(hours_ago))
+            pipe = await redis_client.pipeline()
+            pipe.hincrbyfloat(key, "cost", 0.004)
+            pipe.hincrby(key, "count", 2)
+            await pipe.execute()
+
+        result = await flush_ai_usage(db_session, redis_client)
+
+        rows = (await db_session.execute(
+            select(AiUsage).where(AiUsage.user_id == missing_user_id),
+        )).scalars().all()
+        assert rows == []
+        assert await redis_client.scan_keys("ai_stats:*") == []
+        assert result["keys_processed"] == 0
+        assert result["total_cost_flushed"] == 0.0
+        assert result["keys_skipped"] == 2
