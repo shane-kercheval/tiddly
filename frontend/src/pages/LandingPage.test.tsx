@@ -74,6 +74,18 @@ function LocationProbe(): ReactNode {
   )
 }
 
+function LandingLocationProbe(): ReactNode {
+  const location = useLocation()
+  return (
+    <>
+      <div data-testid="landing-location">
+        {`${location.pathname}${location.search}${location.hash}`}
+      </div>
+      <div data-testid="landing-state">{JSON.stringify(location.state)}</div>
+    </>
+  )
+}
+
 function renderLanding(entry: InitialEntry): ReturnType<typeof render> {
   return render(
     <MemoryRouter initialEntries={[entry]}>
@@ -120,7 +132,16 @@ describe('LandingPage', () => {
     })
 
     it('navigates to a safe returnTo with query string and hash intact', () => {
-      renderLanding('/?returnTo=%2Fapp%2Fsettings%2Ftokens%3Fx%3D1%23y')
+      renderLanding(withAutoOpen('?returnTo=%2Fapp%2Fsettings%2Ftokens%3Fx%3D1%23y'))
+      expect(screen.getByTestId('destination').textContent).toBe(
+        '/app/settings/tokens?x=1#y',
+      )
+      expect(mockLogin).not.toHaveBeenCalled()
+    })
+
+    it('redirects to the target instead of / when signed in while deliberateLogout has not cleared yet', () => {
+      useSessionExpiryStore.getState().beginDeliberateLogout()
+      renderLanding(withAutoOpen('?returnTo=%2Fapp%2Fsettings%2Ftokens%3Fx%3D1%23y'))
       expect(screen.getByTestId('destination').textContent).toBe(
         '/app/settings/tokens?x=1#y',
       )
@@ -250,6 +271,40 @@ describe('LandingPage', () => {
       }
       renderLanding(withAutoOpen('?returnTo=%2Fapp%2Fdelete-account'))
       expect(mockLogin).not.toHaveBeenCalled()
+    })
+
+    it('discards a restored target and flag on /?returnTo=... during deliberate logout', async () => {
+      const user = userEvent.setup()
+      useSessionExpiryStore.getState().beginDeliberateLogout()
+
+      render(
+        <MemoryRouter initialEntries={[withAutoOpen('?returnTo=%2Fapp%2Fdelete-account')]}>
+          <Routes>
+            <Route
+              path="/"
+              element={
+                <>
+                  <LandingPage />
+                  <LandingLocationProbe />
+                </>
+              }
+            />
+            <Route path="/app/*" element={<LocationProbe />} />
+          </Routes>
+        </MemoryRouter>,
+      )
+
+      expect(mockLogin).not.toHaveBeenCalled()
+      expect(screen.getByTestId('landing-location').textContent).toBe('/')
+      expect(screen.getByTestId('landing-state').textContent).toBe('null')
+
+      await user.click(screen.getByRole('button', { name: 'Log In' }))
+      expect(mockLogin).toHaveBeenCalledTimes(1)
+      expect(mockLogin).toHaveBeenCalledWith({ mode: 'login' })
+
+      await user.click(screen.getAllByRole('button', { name: 'Get Started' })[0])
+      expect(mockLogin).toHaveBeenCalledTimes(2)
+      expect(mockLogin).toHaveBeenLastCalledWith({ mode: 'signup' })
     })
   })
 
