@@ -12,6 +12,7 @@ import { queryClient } from '../queryClient'
 import { useAIStore } from '../stores/aiStore'
 import { useSessionExpiryStore } from '../stores/sessionExpiryStore'
 import { readReadingMode, writeReadingMode } from '../utils/readingModeCache'
+import { getAutoOpenedReturnTo, markAutoOpenedReturnTo } from '../utils/returnTo'
 
 // The global setup (test/setup.ts) mocks the seam hooks module-wide; these
 // tests exist to verify the REAL seam bridge (seam call -> SDK call), so the
@@ -80,6 +81,12 @@ function SeamProbe(): ReactNode {
       <button onClick={() => login({ mode: 'signup', returnTo: '/app/save-shared/notes/tok' })}>
         signup-with-return
       </button>
+      <button onClick={() => login({ mode: 'login', returnTo: '/app/settings/tokens?x=1#y' })}>
+        login-with-return
+      </button>
+      <button onClick={() => login({ mode: 'login', returnTo: 'https://evil.example.com' })}>
+        login-with-unsafe-return
+      </button>
       <button onClick={() => login()}>default-login</button>
       <button onClick={() => logout()}>seam-logout</button>
     </div>
@@ -99,6 +106,7 @@ function renderWithProbe(): void {
 describe('AuthProvider', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    sessionStorage.clear()
     mockIsDevMode = false
     vi.mocked(useAuth).mockReturnValue({
       isLoaded: true,
@@ -223,14 +231,113 @@ describe('AuthProvider', () => {
     expect(mockNavigate).toHaveBeenCalledWith('/somewhere', { replace: true })
   })
 
+  it('router bridge handles same-location matching with and without hashes', () => {
+    const originalUrl = window.location.pathname + window.location.search + window.location.hash
+    try {
+      window.history.replaceState(null, '', '/app/settings/tokens?x=1#y')
+      renderWithProbe()
+      const props = clerkProviderProps.mock.calls.at(-1)?.[0] as {
+        routerPush: (to: string) => void
+        routerReplace: (to: string) => void
+      }
+
+      // Exact match including hash (relative and absolute) is a no-op.
+      props.routerPush('/app/settings/tokens?x=1#y')
+      props.routerReplace('/app/settings/tokens?x=1#y')
+      props.routerPush(window.location.origin + '/app/settings/tokens?x=1#y')
+      // Hashless match (e.g. SessionExpiredDialog or a hash-stripped redirect) is also a no-op.
+      props.routerPush('/app/settings/tokens?x=1')
+      expect(mockNavigate).not.toHaveBeenCalled()
+
+      // Different hash navigates.
+      props.routerPush('/app/settings/tokens?x=1#other')
+      expect(mockNavigate).toHaveBeenCalledWith('/app/settings/tokens?x=1#other')
+
+      // Adding a hash to an unhashed current URL navigates.
+      mockNavigate.mockClear()
+      window.history.replaceState(null, '', '/app/settings/tokens?x=1')
+      props.routerPush('/app/settings/tokens?x=1#y')
+      expect(mockNavigate).toHaveBeenCalledWith('/app/settings/tokens?x=1#y')
+    } finally {
+      window.history.replaceState(null, '', originalUrl)
+    }
+  })
+
+  it('clears the auto-opened returnTo marker whenever a user is signed in on any route', async () => {
+    // Simulates Google/Apple OAuth landing straight on the target route without mounting LandingPage.
+    markAutoOpenedReturnTo('/app/settings/tokens?x=1#y')
+    render(
+      <MemoryRouter initialEntries={['/app/settings/tokens?x=1#y']}>
+        <AuthProvider>
+          <div>target</div>
+        </AuthProvider>
+      </MemoryRouter>,
+    )
+    await waitFor(() => expect(getAutoOpenedReturnTo()).toBeNull())
+  })
+
+  it('preserves the auto-opened returnTo marker while signed out and clears it on sign-in', async () => {
+    markAutoOpenedReturnTo('/app/delete-account')
+    vi.mocked(useAuth).mockReturnValue({
+      isLoaded: true,
+      isSignedIn: false,
+      userId: null,
+      getToken: mockGetToken,
+    } as unknown as ReturnType<typeof useAuth>)
+
+    const { rerender } = render(
+      <MemoryRouter initialEntries={['/?returnTo=%2Fapp%2Fdelete-account']}>
+        <AuthProvider>
+          <div>landing</div>
+        </AuthProvider>
+      </MemoryRouter>,
+    )
+    expect(getAutoOpenedReturnTo()).toBe('/app/delete-account')
+
+    vi.mocked(useAuth).mockReturnValue({
+      isLoaded: true,
+      isSignedIn: true,
+      userId: 'user_clerk123',
+      getToken: mockGetToken,
+    } as unknown as ReturnType<typeof useAuth>)
+    rerender(
+      <MemoryRouter initialEntries={['/?returnTo=%2Fapp%2Fdelete-account']}>
+        <AuthProvider>
+          <div>landing</div>
+        </AuthProvider>
+      </MemoryRouter>,
+    )
+    await waitFor(() => expect(getAutoOpenedReturnTo()).toBeNull())
+  })
+
   describe('seam bridge (the only module allowed to touch the SDK)', () => {
-    it('login({ mode: signup, returnTo }) opens the signup modal with a sanitized redirect', async () => {
+    it('login({ mode: signup, returnTo }) passes paired forceRedirectUrl and signInForceRedirectUrl', async () => {
       renderWithProbe()
       await userEvent.click(screen.getByRole('button', { name: 'signup-with-return' }))
       expect(mockOpenSignUp).toHaveBeenCalledWith({
         forceRedirectUrl: '/app/save-shared/notes/tok',
+        signInForceRedirectUrl: '/app/save-shared/notes/tok',
       })
       expect(mockOpenSignIn).not.toHaveBeenCalled()
+    })
+
+    it('login({ mode: login, returnTo }) passes paired forceRedirectUrl and signUpForceRedirectUrl', async () => {
+      renderWithProbe()
+      await userEvent.click(screen.getByRole('button', { name: 'login-with-return' }))
+      expect(mockOpenSignIn).toHaveBeenCalledWith({
+        forceRedirectUrl: '/app/settings/tokens?x=1#y',
+        signUpForceRedirectUrl: '/app/settings/tokens?x=1#y',
+      })
+      expect(mockOpenSignUp).not.toHaveBeenCalled()
+    })
+
+    it('login({ mode: login, returnTo }) sanitizes an unsafe target to /app/content for both props', async () => {
+      renderWithProbe()
+      await userEvent.click(screen.getByRole('button', { name: 'login-with-unsafe-return' }))
+      expect(mockOpenSignIn).toHaveBeenCalledWith({
+        forceRedirectUrl: '/app/content',
+        signUpForceRedirectUrl: '/app/content',
+      })
     })
 
     it('login() opens the sign-in modal with no redirect override', async () => {

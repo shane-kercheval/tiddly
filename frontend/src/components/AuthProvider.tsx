@@ -8,7 +8,7 @@ import { useSessionExpiryStore } from '../stores/sessionExpiryStore'
 import { clearAllDrafts } from '../utils/drafts'
 import { clearReadingModeCache } from '../utils/readingModeCache'
 import { queryClient } from '../queryClient'
-import { toSafeReturnTo } from '../utils/returnTo'
+import { clearAutoOpenedReturnTo, toSafeReturnTo } from '../utils/returnTo'
 import { AuthSeamProvider } from './AuthSeamProvider'
 import type { AuthActions } from '../hooks/useAuthActions'
 
@@ -20,7 +20,15 @@ function stripOrigin(to: string): string {
 }
 
 function isSameLocation(to: string): boolean {
-  return stripOrigin(to) === window.location.pathname + window.location.search
+  const target = stripOrigin(to)
+  const currentWithoutHash = window.location.pathname + window.location.search
+  const currentWithHash = currentWithoutHash + window.location.hash
+  // Treat a hashless match as same-location too so SessionExpiredDialog and any
+  // hash-stripped Clerk redirect remain no-ops on hashed URLs.
+  return (
+    target === currentWithHash ||
+    (!target.includes('#') && target === currentWithoutHash)
+  )
 }
 
 interface AuthProviderProps {
@@ -84,22 +92,35 @@ function AuthSeamProviderProd({ children }: AuthProviderProps): ReactNode {
   const { user } = useUser()
   const clerk = useClerk()
 
+  useEffect(() => {
+    if (isSignedIn) {
+      clearAutoOpenedReturnTo()
+    }
+  }, [isSignedIn])
+
   const actions = useMemo<AuthActions>(
     () => ({
       login: ({ mode = 'login', returnTo } = {}) => {
-        const redirect = returnTo ? { forceRedirectUrl: toSafeReturnTo(returnTo) } : {}
+        const target = returnTo ? toSafeReturnTo(returnTo) : null
         if (mode === 'signup') {
-          void clerk.openSignUp(redirect)
+          void clerk.openSignUp(
+            target
+              ? { forceRedirectUrl: target, signInForceRedirectUrl: target }
+              : {},
+          )
         } else {
-          void clerk.openSignIn(redirect)
+          void clerk.openSignIn(
+            target
+              ? { forceRedirectUrl: target, signUpForceRedirectUrl: target }
+              : {},
+          )
         }
       },
       logout: () => {
         queryClient.clear()
         useSessionExpiryStore.getState().reset()
-        // AFTER reset (which clears it): tells ProtectedRoute the coming
-        // signed-out transition is deliberate, so it navigates instead of
-        // raising the expiry dialog.
+        // Tell ProtectedRoute the coming signed-out transition is deliberate,
+        // so it navigates instead of raising the expiry dialog.
         useSessionExpiryStore.getState().beginDeliberateLogout()
         void clerk.signOut({ redirectUrl: window.location.origin })
       },
