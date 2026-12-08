@@ -11,6 +11,8 @@ The task:
 1. Permanently deletes soft-deleted entities older than 30 days (with their history)
 2. Deletes history records older than each tier's retention_days
 3. Cleans up orphaned history (entities that no longer exist)
+4. Deletes deleted-identity tombstones older than 30 days
+5. Cleans up orphaned ai_usage rows (users that no longer exist)
 """
 import asyncio
 import logging
@@ -22,6 +24,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
 from core.tier_limits import TIER_LIMITS, Tier
+from models.ai_usage import AiUsage
 from models.bookmark import Bookmark
 from models.content_history import ContentHistory, EntityType
 from models.deleted_identity import DeletedIdentity
@@ -38,7 +41,7 @@ logger = logging.getLogger(__name__)
 # cleanup logic changes** (format: YYYY-MM-DDTHH:MMZ). Minute precision
 # distinguishes multiple same-day pushes; a stale deploy is then immediately
 # obvious in the logs.
-CLEANUP_TASK_VERSION = "2026-07-31T18:30Z"
+CLEANUP_TASK_VERSION = "2026-12-08T00:59Z"
 
 # Default expiry for soft-deleted items (days in trash before permanent deletion)
 SOFT_DELETE_EXPIRY_DAYS = 30
@@ -60,6 +63,7 @@ class CleanupStats:
     expired_deleted: int = 0
     orphaned_deleted: int = 0
     tombstones_deleted: int = 0
+    orphaned_ai_usage_deleted: int = 0
 
     # Detailed breakdowns for verification
     soft_deleted_by_type: dict[str, int] = field(default_factory=dict)
@@ -73,6 +77,7 @@ class CleanupStats:
             "expired_deleted": self.expired_deleted,
             "orphaned_deleted": self.orphaned_deleted,
             "tombstones_deleted": self.tombstones_deleted,
+            "orphaned_ai_usage_deleted": self.orphaned_ai_usage_deleted,
         }
 
 
@@ -325,6 +330,37 @@ async def cleanup_expired_tombstones(
     return stats
 
 
+async def cleanup_orphaned_ai_usage(db: AsyncSession) -> CleanupStats:
+    """
+    Delete ai_usage rows whose user_id has no row in users.
+
+    ai_usage.user_id carries no foreign key so a late hourly flush cannot fail
+    the cron. Rows written in the race window between the flush's existence
+    check and account deletion are swept here.
+
+    Returns:
+        CleanupStats with orphaned_ai_usage_deleted set.
+    """
+    stats = CleanupStats()
+
+    user_exists_subquery = (
+        select(User.id).where(User.id == AiUsage.user_id).exists()
+    )
+    result = await db.execute(
+        delete(AiUsage).where(~user_exists_subquery),
+    )
+    stats.orphaned_ai_usage_deleted = result.rowcount
+
+    if stats.orphaned_ai_usage_deleted > 0:
+        logger.info(
+            "Cleaned %d orphaned ai_usage records",
+            stats.orphaned_ai_usage_deleted,
+        )
+
+    await db.commit()
+    return stats
+
+
 async def run_cleanup(
     db: AsyncSession | None = None,
     now: datetime | None = None,
@@ -337,6 +373,7 @@ async def run_cleanup(
     2. Expired history cleanup (deletes old history based on tier limits)
     3. Orphan cleanup (catches any edge cases)
     4. Deleted-identity tombstone expiry (independent of the others)
+    5. Orphaned ai_usage sweep (independent of the others)
 
     Args:
         db: Database session. If None, creates one from async_session_factory.
@@ -360,12 +397,16 @@ async def run_cleanup(
         # 4. Deleted-identity tombstone expiry
         tombstone_stats = await cleanup_expired_tombstones(session, now=now)
 
+        # 5. Orphaned ai_usage sweep
+        ai_usage_stats = await cleanup_orphaned_ai_usage(session)
+
         # Combine stats
         return CleanupStats(
             soft_deleted_expired=soft_delete_stats.soft_deleted_expired,
             expired_deleted=expired_stats.expired_deleted,
             orphaned_deleted=orphan_stats.orphaned_deleted,
             tombstones_deleted=tombstone_stats.tombstones_deleted,
+            orphaned_ai_usage_deleted=ai_usage_stats.orphaned_ai_usage_deleted,
             soft_deleted_by_type=soft_delete_stats.soft_deleted_by_type,
             expired_by_tier=expired_stats.expired_by_tier,
             orphaned_by_entity_type=orphan_stats.orphaned_by_entity_type,
