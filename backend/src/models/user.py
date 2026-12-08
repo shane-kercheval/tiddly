@@ -56,9 +56,10 @@ class User(Base, UUIDv7Mixin, TimestampMixin):
     # the user delete: content_filters (filter_group_tags.tag_id is
     # ondelete=RESTRICT and trips per internal cascade statement; see
     # models/tag.py) and ai_usage (user_id has no FK so a late hourly flush
-    # cannot fail the cron). Three constant statements; the statement-count
-    # test in tests/services/test_user_deletion.py guards content,
-    # filter-graph, and ai_usage scaling.
+    # cannot fail the cron). That makes three DELETE statements, and the
+    # total statement count does not depend on how much data the account
+    # has; the statement-count test in tests/services/test_user_deletion.py
+    # guards content, filter-graph, and ai_usage scaling.
     bookmarks: Mapped[list["Bookmark"]] = relationship(
         back_populates="user",
         cascade="all, delete-orphan",

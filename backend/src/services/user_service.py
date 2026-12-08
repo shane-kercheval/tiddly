@@ -102,10 +102,11 @@ async def delete_user_by_external_auth_id(
        tags, so the RESTRICT constraint on filter_group_tags.tag_id never
        fires) and ai_usage rows (one set-based statement; ai_usage.user_id
        carries no FK so a late hourly flush cannot fail the cron), then
-       delete the user row so the database cascades everything else. Three
-       constant statements regardless of account size; no ORM collection is
-       ever loaded (see the passive_deletes notes on models/user.py;
-       end-state exercised by test_user_cascade.py).
+       delete the user row so the database cascades everything else. Step 3
+       runs three DELETE statements and the total number of statements in
+       this function does not depend on how much data the account has; no
+       ORM collection is ever loaded (see the passive_deletes notes on
+       models/user.py; end-state exercised by test_user_cascade.py).
 
     Idempotent: replays and unknown identities tombstone-and-succeed.
     Uses flush(), not commit — the caller's session owns the transaction.
