@@ -32,14 +32,15 @@ function AuthErrorDisplay({ message }: { message: string }): ReactNode {
 /**
  * Protected route wrapper that requires authentication (production mode).
  *
- * Two different unauthenticated states, two different behaviors (plan M3
- * step 7 — the session-expiry contract's "no navigation, ever"):
- * - ARRIVED signed-out (cold visit, or after deliberate logout): bounce to
- *   the landing page, as always.
+ * Two different unauthenticated states, two different behaviors (the
+ * session-expiry contract requires no navigation on mid-use expiry):
+ * - ARRIVED signed-out: a cold visit redirects to `/?returnTo=...` with
+ *   `{ autoOpenSignIn: true }` so the deep link survives sign-in; a
+ *   deliberate logout redirects to plain `/` with no target or state.
  * - BECAME signed-out mid-use (session expired or was revoked; Clerk's
  *   background refresh flips the client signed-out even before any API 401):
- *   stay mounted — unmounting here is exactly the editor-destroying
- *   navigation the contract forbids — and raise the in-place re-auth dialog.
+ *   stay mounted (unmounting destroys in-memory editor state) and raise the
+ *   in-place re-auth dialog.
  */
 function AuthenticatedRoute(): ReactNode {
   const { isAuthenticated, isLoading, error } = useAuthStatus()
