@@ -157,8 +157,8 @@ Manifest V3. Vanilla JS, no build step.
 
 | Script | Deployed? | Schedule | Responsibility |
 |---|---|---|---|
-| `ai_usage_flush.py` | Yes | `30 * * * *` | Scan Redis `ai_stats:*` hashes for *past* hours, upsert aggregated rows into `ai_usage` for users that still exist in `users`, skip buckets for deleted users (logging at INFO), and delete processed and skipped keys. Excludes the current hour to preserve in-flight writes. Upsert uses SET (not INCREMENT) so re-runs are idempotent. |
-| `cleanup.py` | Yes | `0 3 * * *` | Tier-based `content_history` retention, permanent deletion of soft-deleted entities older than 30 days (with their history, via app-level cascade), orphaned-history sweep, 30-day `deleted_identities` tombstone expiry, and orphaned `ai_usage` sweep. |
+| `ai_usage_flush.py` | Yes | `30 * * * *` | Scan Redis `ai_stats:*` hashes for *past* hours, upsert aggregated rows into `ai_usage` for `user_id`s that exist in `users`, skip buckets whose `user_id` has no row in `users` (deleted accounts or rolled-back user creation; logged at INFO), and delete processed and skipped keys. Excludes the current hour to preserve in-flight writes. Upsert uses SET (not INCREMENT) so re-runs are idempotent. |
+| `cleanup.py` | Yes | `0 3 * * *` | Tier-based `content_history` retention, permanent deletion of soft-deleted entities older than 30 days (with their history, via app-level cascade), orphaned-history sweep, 30-day `deleted_identities` tombstone expiry, and orphaned `ai_usage` sweep (rows whose `user_id` has no row in `users`). |
 | `orphan_relationships.py` | **Deferred** | — | Detect (and optionally delete) rows in `content_relationships` whose polymorphic source/target entity no longer exists. Documented in README_DEPLOY.md for future deploy but not running today. See [KAN-67](https://tiddly.atlassian.net/browse/KAN-67). |
 
 Each cron runs as its own Railway service with its own schedule and failure mode. None shares a pipeline or depends on another.
@@ -437,10 +437,10 @@ Summary of the three cron services — full deployment details in README_DEPLOY.
 
 - Scans Redis for `ai_stats:*` keys
 - Filters to hours strictly earlier than the current hour (never processes in-flight buckets)
-- Checks in one query (`users.id = ANY(:user_ids)`) which bucket `user_id`s still exist in `users`; skips upserting buckets for missing/deleted users (logging each skip at INFO with the `user_id`) and still queues their Redis keys for deletion
+- Checks in one query (`users.id = ANY(:user_ids)`) which bucket `user_id`s exist in `users`; skips upserting buckets whose `user_id` has no row in `users` (deleted accounts or rolled-back user creation), logs each skip at INFO with the `user_id`, and still queues their Redis keys for deletion
 - Upserts aggregated rows for existing users into `ai_usage` via `ON CONFLICT DO UPDATE SET` (SET, not INCREMENT; safe to re-run the same bucket)
 - Deletes processed and skipped Redis keys
-- Log outcomes: `no keys found`, `no completed hourly buckets to flush`, or `complete` with `keys_processed`, `keys_skipped`, and `total_cost_flushed`
+- Log outcomes: `no keys found`, `no completed hourly buckets to flush`, or `complete` with `keys_processed`, `keys_skipped_missing_user`, and `total_cost_flushed`
 
 ### `cleanup` (daily at `03:00 UTC`)
 
@@ -450,7 +450,7 @@ Five responsibilities in one cron run:
 2. Prune `ContentHistory` older than the user's tier retention (FREE: 1 day, STANDARD: 5 days, PRO: 15 days; see §11).
 3. Sweep orphaned `ContentHistory` rows where the referenced entity no longer exists (defense-in-depth).
 4. Sweep `deleted_identities` tombstones older than 30 days (`DELETED_IDENTITY_RETENTION_DAYS`).
-5. Sweep orphaned `ai_usage` rows whose `user_id` has no row in `users` (closes the race window between the hourly flush's existence check and account deletion).
+5. Sweep orphaned `ai_usage` rows whose `user_id` has no row in `users` (removes rows written in the race window between the hourly flush's existence check and account deletion, plus any rows left by a rolled-back user creation).
 
 ### `orphan-relationships` — deferred, not deployed
 
@@ -619,6 +619,8 @@ A grab-bag of non-obvious invariants and constraints — if you're about to chan
 - **The webhook endpoint's fail-closed 503 is deliberate.** If `POST /webhooks/clerk` starts 503ing, the fix is configuring `CLERK_WEBHOOK_SIGNING_SECRET`, not weakening the guard — an unverified webhook endpoint is an unauthenticated "delete this user" button. But deliveries are NOT queued indefinitely while it's closed: Svix exhausts its ~28-hour retry schedule and marks messages Failed, which for `user.deleted` means undeleted data until a manual replay (runbook: README_DEPLOY 6f).
 - **The post-population tombstone recheck in `get_or_create_user` is load-bearing, not redundant.** It looks like a duplicate of the pre-create check, but it closes a different hole: a deletion committing between the cache-miss DB read and the cache write would otherwise leave a deleted identity cached for a TTL (and able to trigger side-effectful endpoints). Removing it reopens a race no sequential test catches — `test_user_deletion_concurrency.py` reproduces the exact interleaving. Its guarantee is Redis-conditional: eviction failure is logged at error level and accepted as a TTL-bounded residual (partial-failure-only; full outages degrade safe to DB-path 401s), while the webhook's own invalidation failure is a hard 503 → Svix retry.
 - **Account deletion must stay constant-statement across content, filter-graph, and `ai_usage` size.** Every User relationship is `passive_deletes=True` (DB cascades), and two tables are bulk-deleted as set-based statements *before* the user delete: `content_filters` (which has no quota, and `filter_group_tags.tag_id` is `ondelete=RESTRICT`, which a single-statement DB cascade trips; checked per internal cascade statement, verified empirically, even NO ACTION fails) and `ai_usage` (whose `user_id` carries no FK so a late hourly flush for a deleted user cannot fail the cron). Do not remove `passive_deletes`, do not fold the filter delete back into the ORM cascade, and do not loop over `ai_usage` rows: the statement-count test in `test_user_deletion.py` varies content, filter-graph, and `ai_usage` size and requires equal counts.
+- **The hourly flush treats any `user_id` it cannot see in `users` as absent and drops its past-hour bucket.** A user row created by a request that has not committed yet is invisible to it, so the `:30` schedule makes losing a new user's first bucket unlikely rather than impossible, and moving the cron to `:00` or running it by hand right after an hour boundary shortens that margin.
+- **A new user's first API request, if it records an AI cost and then fails (for example after an LLM parse error), rolls back the new `users` row and leaves its bucket under that `user_id`.** Because a retry creates the user under a new UUID, the hourly flush drops that bucket and the daily sweep removes any older rows left by that path, since both match any `user_id` with no row in `users`.
 - **Do not shorten the `deleted_identities` retention below the longest token lifetime.** A swept tombstone reopens the JIT-resurrection hole for any still-valid token of a deleted account; the 30-day retention (tasks/cleanup.py) is a comfortable multiple of the ~1-day Clerk maximum.
 - Rate limiting is single-instance. If the API ever scales horizontally, the Redis-backed path must be the only path — the in-memory fallback permits per-instance quota.
 - Middleware order matters (§10). `RateLimitHeadersMiddleware` depends on state populated by the auth/rate-limit dependency and must remain innermost. Reordering the middleware stack will silently break rate-limit headers in any short-circuit path.
