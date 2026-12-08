@@ -82,8 +82,10 @@ export interface PolicyVersions {
  * and its unsaved work stay mounted.
  *
  * A terminal account_deleted 401 goes to teardown instead of retry or expiry.
- * While this tab handles deletion for the same sender, it takes the 401 only
- * as evidence and leaves teardown to the confirmation handler.
+ * Every 401 from the deleting sender is rejected without refresh or parking.
+ * A matching account_deleted response supplies evidence to the active attempt.
+ * After confirmed deletion, suppression lasts for the life of the tab or until
+ * another deletion attempt records a different sender.
  *
  * Returns a cleanup that ejects both interceptors, so an effect re-run (Strict
  * Mode, a `getToken` identity change) replaces rather than stacks handlers.

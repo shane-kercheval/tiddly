@@ -20,6 +20,7 @@ interface SessionExpiryState {
   deliberateLogout: boolean
   /** Allows the terminal deletion navigation to bypass the unsaved-changes blocker. */
   accountDeleted: boolean
+  /** Keeps the protected route mounted through sign-out for the deleting sender only. */
   deletionPending: boolean
   /** Keep the sender after confirmed deletion to reject late 401s. Otherwise clear it when the attempt ends. */
   deletingUserId: string | null

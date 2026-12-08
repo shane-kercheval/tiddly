@@ -1,4 +1,3 @@
-import type { NavigateFunction } from 'react-router-dom'
 import { queryClient } from '../queryClient'
 import { useAIStore } from '../stores/aiStore'
 import { useSessionExpiryStore } from '../stores/sessionExpiryStore'
@@ -6,11 +5,11 @@ import { clearAllDrafts } from './drafts'
 import { clearReadingModeCache } from './readingModeCache'
 import { ACCOUNT_DELETED_PATH } from './accountDeletionSignals'
 
-interface AccountDeletedTeardown {
+interface AccountDeletedTeardown<T> {
   targetUserId: string | null
   getActiveUserId: () => string | null
   anotherAccountTookOver?: () => boolean
-  navigate: NavigateFunction
+  goToConfirmation: () => T | Promise<T>
   signOut: (options: { redirectUrl: string }) => void | Promise<void>
 }
 
@@ -26,20 +25,21 @@ function safe(label: string, action: () => void): void {
   }
 }
 
-export async function runAccountDeletedTeardown({
-  targetUserId, getActiveUserId, anotherAccountTookOver, navigate, signOut,
-}: AccountDeletedTeardown): Promise<boolean> {
+export async function runAccountDeletedTeardown<T>({
+  targetUserId, getActiveUserId, anotherAccountTookOver, goToConfirmation, signOut,
+}: AccountDeletedTeardown<T>): Promise<{ kind: 'skipped' } | { kind: 'completed'; navigation: T }> {
   const canTearDown = (): boolean => {
     const current = getActiveUserId()
     return !anotherAccountTookOver?.() && (current === null || current === targetUserId)
   }
-  if (!canTearDown()) return false
+  if (!canTearDown()) return { kind: 'skipped' }
 
   const expiry = useSessionExpiryStore.getState()
   const restoreFlags = (): void => useSessionExpiryStore.setState({
     accountDeleted: expiry.accountDeleted,
     deliberateLogout: expiry.deliberateLogout,
   })
+  let navigation: T
   try {
     // The editor's navigation blocker reads this flag before it lets the deleted account leave.
     expiry.markAccountDeleted()
@@ -50,7 +50,7 @@ export async function runAccountDeletedTeardown({
     safe('clear-reading-mode-cache', clearReadingModeCache)
     safe('reset-session-expiry', expiry.reset)
     expiry.beginDeliberateLogout()
-    await navigate(ACCOUNT_DELETED_PATH, { replace: true })
+    navigation = await goToConfirmation()
   } catch (error) {
     restoreFlags()
     throw error
@@ -58,7 +58,7 @@ export async function runAccountDeletedTeardown({
 
   if (anotherAccountTookOver?.()) {
     restoreFlags()
-    return false
+    return { kind: 'skipped' }
   }
 
   safe('sign-out', () => {
@@ -68,5 +68,5 @@ export async function runAccountDeletedTeardown({
       (error: unknown) => warn('sign-out', error),
     )
   })
-  return true
+  return { kind: 'completed', navigation }
 }

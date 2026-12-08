@@ -2,19 +2,17 @@ import { useEffect, useRef, type ReactNode } from 'react'
 import { AppleRevocationInstructions } from '../components/AppleRevocationInstructions'
 import { useSessionExpiryStore } from '../stores/sessionExpiryStore'
 import { usePageTitle } from '../hooks/usePageTitle'
-import { ACCOUNT_DELETED_PATH, deletionViewMounted } from '../utils/accountDeletionSignals'
+import { deletionViewMounted } from '../utils/accountDeletionSignals'
 
 export function AccountDeleted(): ReactNode {
   usePageTitle('Account deleted')
   const heading = useRef<HTMLHeadingElement>(null)
   const clearAccountDeleted = useSessionExpiryStore((state) => state.clearAccountDeleted)
-  const finishDeletion = useSessionExpiryStore((state) => state.finishDeletion)
   useEffect(() => {
     clearAccountDeleted()
-    finishDeletion()
     heading.current?.focus()
-    deletionViewMounted.publish(ACCOUNT_DELETED_PATH)
-  }, [clearAccountDeleted, finishDeletion])
+    deletionViewMounted.publish()
+  }, [clearAccountDeleted])
 
   return (
     <div className="flex min-h-[60vh] items-center justify-center px-4">
@@ -22,6 +20,9 @@ export function AccountDeleted(): ReactNode {
         <h1 ref={heading} tabIndex={-1} className="text-xl font-semibold text-gray-900">Account deleted</h1>
         <p className="mt-3 text-gray-600">
           Your Tiddly account has been deleted.
+        </p>
+        <p className="mt-3 text-gray-600">
+          If you use the Tiddly iOS app, return to it and tap Clear this phone and sign out.
         </p>
         <div className="mt-6 text-left">
           <AppleRevocationInstructions />

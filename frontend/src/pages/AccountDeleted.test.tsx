@@ -31,11 +31,11 @@ describe('AccountDeleted', () => {
     expect(screen.getByRole('heading', { name: 'Account deleted' })).toHaveFocus()
   })
 
-  it('ends the route hold on mount without forgetting the deleted sender', () => {
+  it('leaves any unrelated deletion hold for its owner to release', () => {
     useSessionExpiryStore.setState({ deletionPending: true, deletingUserId: 'userA' })
     render(<MemoryRouter><AccountDeleted /></MemoryRouter>)
     expect(useSessionExpiryStore.getState()).toMatchObject({
-      deletionPending: false, deletingUserId: 'userA',
+      deletionPending: true, deletingUserId: 'userA',
     })
   })
 
@@ -49,6 +49,9 @@ describe('AccountDeleted', () => {
     // getByRole/getByText throw if absent, so these assert existence.
     screen.getByRole('heading', { name: /account deleted/i })
     screen.getByText(/your tiddly account has been deleted/i)
+    expect(screen.getByText(
+      'If you use the Tiddly iOS app, return to it and tap Clear this phone and sign out.',
+    )).toBeInTheDocument()
 
     expect(screen.getByRole('link', { name: 'Apple Support instructions' }))
       .toHaveAttribute('href', 'https://support.apple.com/en-us/102571')

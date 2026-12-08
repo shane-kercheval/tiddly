@@ -1,8 +1,6 @@
 export const DELETE_ACCOUNT_PATH = '/app/delete-account'
 export const ACCOUNT_DELETED_PATH = '/account-deleted'
-export const DELETION_UNCONFIRMED_PATH = '/account-deletion-unconfirmed'
 
-type DeletionView = typeof ACCOUNT_DELETED_PATH | typeof DELETION_UNCONFIRMED_PATH
 type Listener<T> = (value: T) => void
 
 function signal<T>(): { subscribe: (listener: Listener<T>) => () => void; publish: Listener<T> } {
@@ -19,4 +17,4 @@ function signal<T>(): { subscribe: (listener: Listener<T>) => () => void; publis
 }
 
 export const accountDeletionEvidence = signal<string>()
-export const deletionViewMounted = signal<DeletionView>()
+export const deletionViewMounted = signal<void>()

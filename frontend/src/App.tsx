@@ -1,5 +1,5 @@
 import { lazy, Suspense } from 'react'
-import { createBrowserRouter, RouterProvider, Navigate, Outlet, useLocation } from 'react-router-dom'
+import { createBrowserRouter, RouterProvider, Navigate, Outlet } from 'react-router-dom'
 import type { ReactNode } from 'react'
 import { Toaster } from 'react-hot-toast'
 import { AuthProvider } from './components/AuthProvider'
@@ -11,7 +11,7 @@ import { LandingPage } from './pages/LandingPage'
 import { AccountDeleted } from './pages/AccountDeleted'
 import { AllContent } from './pages/AllContent'
 import { LoadingSpinnerPage } from './components/ui'
-import { ACCOUNT_DELETED_PATH, DELETION_UNCONFIRMED_PATH } from './utils/accountDeletionSignals'
+import { ACCOUNT_DELETED_PATH } from './utils/accountDeletionSignals'
 
 // Lazy-loaded routes — keep in sync with routePrefetch.ts
 // Lazy-loaded layouts (only used by lazy routes)
@@ -29,7 +29,6 @@ const PublicBookmark = lazy(() => import('./pages/PublicBookmark').then(m => ({ 
 const PublicNote = lazy(() => import('./pages/PublicNote').then(m => ({ default: m.PublicNote })))
 const PublicPrompt = lazy(() => import('./pages/PublicPrompt').then(m => ({ default: m.PublicPrompt })))
 const DeleteAccountPage = lazy(() => import('./pages/DeleteAccountPage').then(m => ({ default: m.DeleteAccountPage })))
-const AccountDeletionUnconfirmed = lazy(() => import('./pages/DeleteAccountPage').then(m => ({ default: m.AccountDeletionUnconfirmed })))
 const SaveSharedRedirect = lazy(() => import('./pages/SaveSharedRedirect').then(m => ({ default: m.SaveSharedRedirect })))
 
 // Lazy-loaded settings pages
@@ -78,11 +77,10 @@ const Roadmap = lazy(() => import('./pages/roadmap/Roadmap').then(m => ({ defaul
  * Root layout component that wraps the entire app with providers.
  */
 function RootLayout(): ReactNode {
-  const { pathname } = useLocation()
   return (
     <AuthProvider>
       <Toaster position="top-right" />
-      {pathname !== DELETION_UNCONFIRMED_PATH && <SessionExpiryGuard />}
+      <SessionExpiryGuard />
       <Suspense fallback={<LoadingSpinnerPage />}>
         <Outlet />
       </Suspense>
@@ -105,7 +103,6 @@ const router = createBrowserRouter([
       { path: '/terms', element: <TermsOfService /> },
       // Terminal screen after account deletion (signed-out; no re-auth path).
       { path: ACCOUNT_DELETED_PATH, element: <AccountDeleted /> },
-      { path: DELETION_UNCONFIRMED_PATH, element: <AccountDeletionUnconfirmed /> },
 
       // Public docs routes
       {

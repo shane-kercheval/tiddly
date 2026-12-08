@@ -4,6 +4,7 @@ import { useNavigate } from 'react-router-dom'
 import { config, isDevMode } from '../config'
 import { setupAuthInterceptor } from '../services/api'
 import { useSessionExpiryStore } from '../stores/sessionExpiryStore'
+import { ACCOUNT_DELETED_PATH } from '../utils/accountDeletionSignals'
 import { runAccountDeletedTeardown } from '../utils/accountDeletedTeardown'
 import { queryClient } from '../queryClient'
 import { toSafeReturnTo } from '../utils/returnTo'
@@ -162,7 +163,7 @@ function AuthInterceptorSetup({ children }: AuthProviderProps): ReactNode {
     await runAccountDeletedTeardown({
       targetUserId,
       getActiveUserId: () => clerk.user?.id ?? null,
-      navigate,
+      goToConfirmation: () => navigate(ACCOUNT_DELETED_PATH, { replace: true }),
       signOut: (options) => clerk.signOut(options),
     })
   }, [clerk, navigate])

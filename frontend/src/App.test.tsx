@@ -201,7 +201,7 @@ describe('App', () => {
     )
   })
 
-  it('mounts the unconfirmed-deletion view without the global expiry guard', async () => {
+  it('does not expose a public unconfirmed-deletion view', async () => {
     render(<App />)
     expect(screen.getByTestId('session-expiry-guard')).toBeInTheDocument()
     const previous = window.location.pathname
@@ -210,8 +210,8 @@ describe('App', () => {
         window.history.pushState({}, '', '/account-deletion-unconfirmed')
         window.dispatchEvent(new PopStateEvent('popstate'))
       })
-      expect(await screen.findByRole('heading', { name: 'Deletion could not be confirmed' })).toBeInTheDocument()
-      expect(screen.queryByTestId('session-expiry-guard')).not.toBeInTheDocument()
+      expect(await screen.findByText('404 Not Found')).toBeInTheDocument()
+      expect(screen.queryByRole('heading', { name: 'Deletion could not be confirmed' })).not.toBeInTheDocument()
     } finally {
       await act(async () => {
         window.history.pushState({}, '', previous)
