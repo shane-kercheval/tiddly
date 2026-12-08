@@ -4,9 +4,9 @@ export interface LoginOptions {
   /** Which screen the provider opens first. Defaults to 'login'. */
   mode?: 'login' | 'signup'
   /**
-   * Same-origin path to return the user to after login completes. Sanitized
-   * in AuthProvider (toSafeReturnTo) before navigation; omit to land on the
-   * app root.
+   * Post-login destination inside the app (`/app` or `/app/...`). Sanitized in
+   * AuthProvider (`toSafeReturnTo`, falling back to `/app/content`); omit to
+   * use Clerk's default post-login redirect (`/` -> `/app/content`).
    */
   returnTo?: string
 }
