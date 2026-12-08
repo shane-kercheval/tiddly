@@ -1,14 +1,11 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
+import { Link, MemoryRouter, Route, Routes, useLocation, type InitialEntry } from 'react-router-dom'
 import type { ReactNode } from 'react'
 import { LandingPage } from './LandingPage'
-import {
-  clearAutoOpenedReturnTo,
-  getAutoOpenedReturnTo,
-  markAutoOpenedReturnTo,
-} from '../utils/returnTo'
+import { ProtectedRoute } from '../components/ProtectedRoute'
+import { useSessionExpiryStore } from '../stores/sessionExpiryStore'
 
 vi.mock('../config', () => ({
   isDevMode: false,
@@ -77,7 +74,7 @@ function LocationProbe(): ReactNode {
   )
 }
 
-function renderLanding(entry: string): ReturnType<typeof render> {
+function renderLanding(entry: InitialEntry): ReturnType<typeof render> {
   return render(
     <MemoryRouter initialEntries={[entry]}>
       <Routes>
@@ -89,10 +86,19 @@ function renderLanding(entry: string): ReturnType<typeof render> {
   )
 }
 
+function withAutoOpen(search: string): InitialEntry {
+  return { pathname: '/', search, state: { autoOpenSignIn: true } }
+}
+
 describe('LandingPage', () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    sessionStorage.clear()
+    useSessionExpiryStore.setState({
+      expired: false,
+      deliberateLogout: false,
+      accountDeleted: false,
+      pending: [],
+    })
     mockAuthStatus = {
       isAuthenticated: false,
       isLoading: false,
@@ -149,117 +155,107 @@ describe('LandingPage', () => {
   })
 
   describe('P10 auto-open sign-in modal', () => {
-    it('opens sign-in automatically once when signed out with a safe returnTo', () => {
-      const { rerender } = renderLanding('/?returnTo=%2Fapp%2Fdelete-account')
-      expect(mockLogin).toHaveBeenCalledTimes(1)
-      expect(mockLogin).toHaveBeenCalledWith({
-        mode: 'login',
-        returnTo: '/app/delete-account',
-      })
-      expect(getAutoOpenedReturnTo()).toBe('/app/delete-account')
-
-      // Re-rendering (e.g. after dismissing the modal) does not re-open it.
-      rerender(
-        <MemoryRouter initialEntries={['/?returnTo=%2Fapp%2Fdelete-account']}>
+    it('does not open sign-in twice when the effect reruns on the same mounted page', () => {
+      const entry = withAutoOpen('?returnTo=%2Fapp%2Fdelete-account')
+      const makeTree = (): ReactNode => (
+        <MemoryRouter initialEntries={[entry]}>
           <Routes>
             <Route path="/" element={<LandingPage />} />
             <Route path="/app" element={<LocationProbe />} />
             <Route path="/app/*" element={<LocationProbe />} />
           </Routes>
-        </MemoryRouter>,
+        </MemoryRouter>
       )
+
+      const { rerender } = render(makeTree())
+      expect(mockLogin).toHaveBeenCalledTimes(1)
+      expect(mockLogin).toHaveBeenCalledWith({
+        mode: 'login',
+        returnTo: '/app/delete-account',
+      })
+
+      // Toggle isLoading so useEffect dependencies genuinely change and the effect reruns.
+      mockAuthStatus = { ...mockAuthStatus, isLoading: true }
+      rerender(makeTree())
+      mockAuthStatus = { ...mockAuthStatus, isLoading: false }
+      rerender(makeTree())
       expect(mockLogin).toHaveBeenCalledTimes(1)
     })
 
-    it('opens sign-in automatically for exact /app', () => {
-      renderLanding('/?returnTo=%2Fapp')
+    it('opens sign-in automatically for exact /app when arriving with auto-open state', () => {
+      renderLanding(withAutoOpen('?returnTo=%2Fapp'))
       expect(mockLogin).toHaveBeenCalledTimes(1)
       expect(mockLogin).toHaveBeenCalledWith({ mode: 'login', returnTo: '/app' })
     })
 
-    it('does not auto-open when returnTo is absent or unsafe', () => {
-      const { unmount } = renderLanding('/')
-      expect(mockLogin).not.toHaveBeenCalled()
-      unmount()
-
-      renderLanding('/?returnTo=https%3A%2F%2Fevil.example.com')
+    it('does not auto-open when arriving on /?returnTo=... with no navigation state (OAuth return / direct link)', () => {
+      renderLanding('/?returnTo=%2Fapp%2Fdelete-account')
       expect(mockLogin).not.toHaveBeenCalled()
     })
 
-    it('does not auto-open while auth is loading or when Clerk reports an error', () => {
-      mockAuthStatus = { ...mockAuthStatus, isLoading: true }
-      const { unmount } = renderLanding('/?returnTo=%2Fapp%2Fdelete-account')
+    it('reopens sign-in on a second visit to the protected URL in the same tab after dismissing and leaving', async () => {
+      const user = userEvent.setup()
+      render(
+        <MemoryRouter initialEntries={['/app/delete-account']}>
+          <Routes>
+            <Route path="/" element={<LandingPage />} />
+            <Route
+              path="/docs"
+              element={<Link to="/app/delete-account">Reopen delete account</Link>}
+            />
+            <Route element={<ProtectedRoute />}>
+              <Route path="/app/delete-account" element={<div>delete-account</div>} />
+            </Route>
+          </Routes>
+        </MemoryRouter>,
+      )
+
+      expect(mockLogin).toHaveBeenCalledTimes(1)
+      expect(mockLogin).toHaveBeenLastCalledWith({
+        mode: 'login',
+        returnTo: '/app/delete-account',
+      })
+
+      // Dismiss modal and leave the landing page, then visit the protected URL again.
+      await user.click(screen.getAllByRole('link', { name: 'Docs' })[0])
+      await user.click(screen.getByRole('link', { name: 'Reopen delete account' }))
+
+      expect(mockLogin).toHaveBeenCalledTimes(2)
+      expect(mockLogin).toHaveBeenLastCalledWith({
+        mode: 'login',
+        returnTo: '/app/delete-account',
+      })
+    })
+
+    it('does not auto-open when returnTo is absent or unsafe even with auto-open state', () => {
+      const { unmount } = renderLanding(withAutoOpen(''))
       expect(mockLogin).not.toHaveBeenCalled()
       unmount()
 
+      renderLanding(withAutoOpen('?returnTo=https%3A%2F%2Fevil.example.com'))
+      expect(mockLogin).not.toHaveBeenCalled()
+    })
+
+    it('does not auto-open while auth is loading', () => {
+      mockAuthStatus = { ...mockAuthStatus, isLoading: true }
+      renderLanding(withAutoOpen('?returnTo=%2Fapp%2Fdelete-account'))
+      expect(mockLogin).not.toHaveBeenCalled()
+    })
+
+    it('does not auto-open when Clerk reports an error', () => {
       mockAuthStatus = {
         ...mockAuthStatus,
         isLoading: false,
         error: new Error('Authentication service failed to load. Please try again.'),
       }
-      renderLanding('/?returnTo=%2Fapp%2Fdelete-account')
+      renderLanding(withAutoOpen('?returnTo=%2Fapp%2Fdelete-account'))
       expect(mockLogin).not.toHaveBeenCalled()
-    })
-
-    it('skips auto-open when sessionStorage already recorded the same returnTo (OAuth return / Back)', () => {
-      markAutoOpenedReturnTo('/app/delete-account')
-      renderLanding('/?returnTo=%2Fapp%2Fdelete-account')
-      expect(mockLogin).not.toHaveBeenCalled()
-    })
-
-    it('auto-opens for a different returnTo in the same tab, and for the same target after clearing', () => {
-      markAutoOpenedReturnTo('/app/delete-account')
-      const { unmount } = renderLanding('/?returnTo=%2Fapp%2Fsettings%2Ftokens')
-      expect(mockLogin).toHaveBeenCalledTimes(1)
-      expect(mockLogin).toHaveBeenCalledWith({
-        mode: 'login',
-        returnTo: '/app/settings/tokens',
-      })
-      unmount()
-
-      mockLogin.mockClear()
-      clearAutoOpenedReturnTo()
-      renderLanding('/?returnTo=%2Fapp%2Fsettings%2Ftokens')
-      expect(mockLogin).toHaveBeenCalledTimes(1)
-      expect(mockLogin).toHaveBeenCalledWith({
-        mode: 'login',
-        returnTo: '/app/settings/tokens',
-      })
-    })
-
-    it('falls back to the in-memory ref when sessionStorage throws', () => {
-      const getSpy = vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
-        throw new Error('storage blocked')
-      })
-      const setSpy = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
-        throw new Error('storage blocked')
-      })
-      try {
-        const { rerender } = renderLanding('/?returnTo=%2Fapp%2Fdelete-account')
-        expect(mockLogin).toHaveBeenCalledTimes(1)
-
-        rerender(
-          <MemoryRouter initialEntries={['/?returnTo=%2Fapp%2Fdelete-account']}>
-            <Routes>
-              <Route path="/" element={<LandingPage />} />
-              <Route path="/app" element={<LocationProbe />} />
-              <Route path="/app/*" element={<LocationProbe />} />
-            </Routes>
-          </MemoryRouter>,
-        )
-        expect(mockLogin).toHaveBeenCalledTimes(1)
-      } finally {
-        getSpy.mockRestore()
-        setSpy.mockRestore()
-      }
     })
   })
 
   describe('Get Started buttons', () => {
-    it('passes a safe returnTo from all three Get Started buttons', async () => {
+    it('passes a safe returnTo from all three Get Started buttons even without auto-open state', async () => {
       const user = userEvent.setup()
-      // Pre-mark auto-open so mockLogin records only the button clicks.
-      markAutoOpenedReturnTo('/app/delete-account')
       renderLanding('/?returnTo=%2Fapp%2Fdelete-account')
 
       const getStartedButtons = screen.getAllByRole('button', { name: 'Get Started' })

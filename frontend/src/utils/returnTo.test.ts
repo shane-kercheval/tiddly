@@ -1,11 +1,8 @@
-import { describe, it, expect, beforeEach } from 'vitest'
+import { describe, it, expect } from 'vitest'
 import {
   DEFAULT_RETURN_TO,
   toSafeReturnTo,
   parseSafeReturnTo,
-  getAutoOpenedReturnTo,
-  markAutoOpenedReturnTo,
-  clearAutoOpenedReturnTo,
 } from './returnTo'
 
 describe('parseSafeReturnTo', () => {
@@ -83,21 +80,5 @@ describe('toSafeReturnTo', () => {
     expect(toSafeReturnTo(42)).toBe('/app/content')
     expect(toSafeReturnTo({ returnTo: '/x' })).toBe('/app/content')
     expect(DEFAULT_RETURN_TO).toBe('/app/content')
-  })
-})
-
-describe('auto-opened returnTo storage helpers', () => {
-  beforeEach(() => {
-    sessionStorage.clear()
-  })
-
-  it('tracks and clears the auto-opened return target in sessionStorage', () => {
-    expect(getAutoOpenedReturnTo()).toBeNull()
-
-    markAutoOpenedReturnTo('/app/delete-account')
-    expect(getAutoOpenedReturnTo()).toBe('/app/delete-account')
-
-    clearAutoOpenedReturnTo()
-    expect(getAutoOpenedReturnTo()).toBeNull()
   })
 })

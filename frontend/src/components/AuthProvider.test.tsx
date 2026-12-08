@@ -12,7 +12,6 @@ import { queryClient } from '../queryClient'
 import { useAIStore } from '../stores/aiStore'
 import { useSessionExpiryStore } from '../stores/sessionExpiryStore'
 import { readReadingMode, writeReadingMode } from '../utils/readingModeCache'
-import { getAutoOpenedReturnTo, markAutoOpenedReturnTo } from '../utils/returnTo'
 
 // The global setup (test/setup.ts) mocks the seam hooks module-wide; these
 // tests exist to verify the REAL seam bridge (seam call -> SDK call), so the
@@ -106,7 +105,6 @@ function renderWithProbe(): void {
 describe('AuthProvider', () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    sessionStorage.clear()
     mockIsDevMode = false
     vi.mocked(useAuth).mockReturnValue({
       isLoaded: true,
@@ -261,53 +259,6 @@ describe('AuthProvider', () => {
     } finally {
       window.history.replaceState(null, '', originalUrl)
     }
-  })
-
-  it('clears the auto-opened returnTo marker whenever a user is signed in on any route', async () => {
-    // Simulates Google/Apple OAuth landing straight on the target route without mounting LandingPage.
-    markAutoOpenedReturnTo('/app/settings/tokens?x=1#y')
-    render(
-      <MemoryRouter initialEntries={['/app/settings/tokens?x=1#y']}>
-        <AuthProvider>
-          <div>target</div>
-        </AuthProvider>
-      </MemoryRouter>,
-    )
-    await waitFor(() => expect(getAutoOpenedReturnTo()).toBeNull())
-  })
-
-  it('preserves the auto-opened returnTo marker while signed out and clears it on sign-in', async () => {
-    markAutoOpenedReturnTo('/app/delete-account')
-    vi.mocked(useAuth).mockReturnValue({
-      isLoaded: true,
-      isSignedIn: false,
-      userId: null,
-      getToken: mockGetToken,
-    } as unknown as ReturnType<typeof useAuth>)
-
-    const { rerender } = render(
-      <MemoryRouter initialEntries={['/?returnTo=%2Fapp%2Fdelete-account']}>
-        <AuthProvider>
-          <div>landing</div>
-        </AuthProvider>
-      </MemoryRouter>,
-    )
-    expect(getAutoOpenedReturnTo()).toBe('/app/delete-account')
-
-    vi.mocked(useAuth).mockReturnValue({
-      isLoaded: true,
-      isSignedIn: true,
-      userId: 'user_clerk123',
-      getToken: mockGetToken,
-    } as unknown as ReturnType<typeof useAuth>)
-    rerender(
-      <MemoryRouter initialEntries={['/?returnTo=%2Fapp%2Fdelete-account']}>
-        <AuthProvider>
-          <div>landing</div>
-        </AuthProvider>
-      </MemoryRouter>,
-    )
-    await waitFor(() => expect(getAutoOpenedReturnTo()).toBeNull())
   })
 
   describe('seam bridge (the only module allowed to touch the SDK)', () => {

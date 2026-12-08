@@ -8,7 +8,7 @@ import { useSessionExpiryStore } from '../stores/sessionExpiryStore'
 import { clearAllDrafts } from '../utils/drafts'
 import { clearReadingModeCache } from '../utils/readingModeCache'
 import { queryClient } from '../queryClient'
-import { clearAutoOpenedReturnTo, toSafeReturnTo } from '../utils/returnTo'
+import { toSafeReturnTo } from '../utils/returnTo'
 import { AuthSeamProvider } from './AuthSeamProvider'
 import type { AuthActions } from '../hooks/useAuthActions'
 
@@ -91,12 +91,6 @@ function AuthSeamProviderProd({ children }: AuthProviderProps): ReactNode {
   const { isLoaded, isSignedIn, userId } = useAuth()
   const { user } = useUser()
   const clerk = useClerk()
-
-  useEffect(() => {
-    if (isSignedIn) {
-      clearAutoOpenedReturnTo()
-    }
-  }, [isSignedIn])
 
   const actions = useMemo<AuthActions>(
     () => ({

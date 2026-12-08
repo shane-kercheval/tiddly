@@ -1,7 +1,10 @@
 export const DEFAULT_RETURN_TO = '/app/content'
 
+export interface ReturnToNavigationState {
+  autoOpenSignIn?: boolean
+}
+
 const PLACEHOLDER_ORIGIN = 'https://placeholder.invalid'
-const AUTO_OPEN_STORAGE_KEY = 'tiddly:return-to-auto-opened'
 
 function hasControlChar(value: string): boolean {
   for (let i = 0; i < value.length; i += 1) {
@@ -52,28 +55,4 @@ export function parseSafeReturnTo(value: unknown): string | null {
 /** Sanitize a post-login `returnTo` target, falling back to `/app/content`. */
 export function toSafeReturnTo(value: unknown): string {
   return parseSafeReturnTo(value) ?? DEFAULT_RETURN_TO
-}
-
-export function getAutoOpenedReturnTo(): string | null {
-  try {
-    return window.sessionStorage.getItem(AUTO_OPEN_STORAGE_KEY)
-  } catch {
-    return null
-  }
-}
-
-export function markAutoOpenedReturnTo(target: string): void {
-  try {
-    window.sessionStorage.setItem(AUTO_OPEN_STORAGE_KEY, target)
-  } catch {
-    // Restricted storage falls back to the in-memory ref in LandingPage.
-  }
-}
-
-export function clearAutoOpenedReturnTo(): void {
-  try {
-    window.sessionStorage.removeItem(AUTO_OPEN_STORAGE_KEY)
-  } catch {
-    // Storage unavailable; nothing to clear.
-  }
 }

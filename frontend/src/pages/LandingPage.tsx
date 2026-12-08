@@ -1,14 +1,13 @@
 import { useEffect, useRef } from 'react'
 import { useAuthStatus } from '../hooks/useAuthStatus'
 import { useAuthActions } from '../hooks/useAuthActions'
-import { Navigate, useSearchParams } from 'react-router-dom'
+import { Navigate, useLocation, useSearchParams } from 'react-router-dom'
 import type { ReactNode } from 'react'
 import { isDevMode } from '../config'
 import {
   DEFAULT_RETURN_TO,
-  getAutoOpenedReturnTo,
-  markAutoOpenedReturnTo,
   parseSafeReturnTo,
+  type ReturnToNavigationState,
 } from '../utils/returnTo'
 import { usePageTitle } from '../hooks/usePageTitle'
 import { Footer } from '../components/Footer'
@@ -412,27 +411,27 @@ function LandingContent({
 function ProductionLandingPage(): ReactNode {
   const { isAuthenticated, isLoading, error } = useAuthStatus()
   const { login } = useAuthActions()
+  const location = useLocation()
   const [searchParams] = useSearchParams()
   const safeReturnTo = parseSafeReturnTo(searchParams.get('returnTo'))
+  // Only ProtectedRoute's cold-visit redirect sets this flag; cross-origin OAuth
+  // returns arrive with null history state, so Clerk's callback is not clobbered.
+  const autoOpenSignIn = Boolean(
+    (location.state as ReturnToNavigationState | null)?.autoOpenSignIn,
+  )
   const autoOpenedForRef = useRef<string | null>(null)
   usePageTitle(undefined)
 
   useEffect(() => {
-    if (isLoading || isAuthenticated || error || !safeReturnTo) {
+    if (isLoading || isAuthenticated || error || !safeReturnTo || !autoOpenSignIn) {
       return
     }
-    // Skip when this tab already auto-opened for the same target so a returning
-    // OAuth redirect or Back navigation does not reopen the modal over Clerk's flow.
-    if (
-      autoOpenedForRef.current === safeReturnTo ||
-      getAutoOpenedReturnTo() === safeReturnTo
-    ) {
+    if (autoOpenedForRef.current === safeReturnTo) {
       return
     }
     autoOpenedForRef.current = safeReturnTo
-    markAutoOpenedReturnTo(safeReturnTo)
     login({ mode: 'login', returnTo: safeReturnTo })
-  }, [isLoading, isAuthenticated, error, safeReturnTo, login])
+  }, [isLoading, isAuthenticated, error, safeReturnTo, autoOpenSignIn, login])
 
   if (isLoading) {
     return <LoadingSpinnerPage />

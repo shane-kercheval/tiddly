@@ -38,6 +38,7 @@ function LandingProbe(): React.ReactElement {
       <span>landing-page</span>
       <span data-testid="landing-search">{location.search}</span>
       <span data-testid="landing-hash">{location.hash}</span>
+      <span data-testid="landing-state">{JSON.stringify(location.state)}</span>
     </div>
   )
 }
@@ -72,7 +73,7 @@ describe('ProtectedRoute', () => {
     }
   })
 
-  it('bounces a cold unauthenticated visit to the landing page with returnTo', () => {
+  it('bounces a cold unauthenticated visit to the landing page with returnTo and auto-open state', () => {
     mockAuthStatus = { ...mockAuthStatus, isAuthenticated: false }
     render(
       <MemoryRouter initialEntries={['/app']}>
@@ -81,6 +82,7 @@ describe('ProtectedRoute', () => {
     )
     expect(screen.getByText('landing-page')).toBeInTheDocument()
     expect(screen.getByTestId('landing-search').textContent).toBe('?returnTo=%2Fapp')
+    expect(screen.getByTestId('landing-state').textContent).toBe('{"autoOpenSignIn":true}')
   })
 
   it('encodes pathname, query string, and hash into returnTo on a cold unauthenticated visit', () => {
@@ -95,6 +97,7 @@ describe('ProtectedRoute', () => {
       '?returnTo=%2Fapp%2Fsettings%2Ftokens%3Fx%3D1%23y',
     )
     expect(screen.getByTestId('landing-hash').textContent).toBe('')
+    expect(screen.getByTestId('landing-state').textContent).toBe('{"autoOpenSignIn":true}')
   })
 
   it('stays mounted and raises the expiry dialog when the session dies mid-use', () => {
@@ -139,6 +142,22 @@ describe('ProtectedRoute', () => {
     expect(screen.getByText('landing-page')).toBeInTheDocument()
     expect(screen.getByTestId('landing-search').textContent).toBe('')
     expect(screen.getByTestId('landing-hash').textContent).toBe('')
+    expect(screen.getByTestId('landing-state').textContent).toBe('null')
+    expect(useSessionExpiryStore.getState().expired).toBe(false)
+  })
+
+  it('fresh signed-out mount with deliberateLogout already set goes to plain / without returnTo or expiry', () => {
+    useSessionExpiryStore.getState().beginDeliberateLogout()
+    mockAuthStatus = { ...mockAuthStatus, isAuthenticated: false }
+    render(
+      <MemoryRouter initialEntries={['/app/settings/tokens?x=1#y']}>
+        <AppTree />
+      </MemoryRouter>
+    )
+    expect(screen.getByText('landing-page')).toBeInTheDocument()
+    expect(screen.getByTestId('landing-search').textContent).toBe('')
+    expect(screen.getByTestId('landing-hash').textContent).toBe('')
+    expect(screen.getByTestId('landing-state').textContent).toBe('null')
     expect(useSessionExpiryStore.getState().expired).toBe(false)
   })
 

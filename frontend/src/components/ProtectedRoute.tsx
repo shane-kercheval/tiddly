@@ -5,6 +5,7 @@ import { isDevMode } from '../config'
 import { LoadingSpinnerPage } from './ui'
 import { useAuthStatus } from '../hooks/useAuthStatus'
 import { useSessionExpiryStore } from '../stores/sessionExpiryStore'
+import type { ReturnToNavigationState } from '../utils/returnTo'
 
 /**
  * Error display component shown when the auth provider encounters an error.
@@ -74,7 +75,8 @@ function AuthenticatedRoute(): ReactNode {
       return <Navigate to="/" replace />
     }
     const target = `${location.pathname}${location.search}${location.hash}`
-    return <Navigate to={`/?returnTo=${encodeURIComponent(target)}`} replace />
+    const state: ReturnToNavigationState = { autoOpenSignIn: true }
+    return <Navigate to={`/?returnTo=${encodeURIComponent(target)}`} state={state} replace />
   }
 
   return <Outlet />
