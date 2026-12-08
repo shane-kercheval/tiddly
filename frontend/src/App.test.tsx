@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, waitFor } from '@testing-library/react'
+import { act, render, screen, waitFor } from '@testing-library/react'
 
 // Mock all modules that make network requests or have complex dependencies
 vi.mock('./hooks/useBookmarks', () => ({
@@ -141,6 +141,10 @@ vi.mock('./config', () => ({
   isDevMode: true,
 }))
 
+vi.mock('./components/SessionExpiredDialog', () => ({
+  SessionExpiryGuard: () => <div data-testid="session-expiry-guard" />,
+}))
+
 // Must import App AFTER mocks are set up
 import App from './App'
 
@@ -196,4 +200,24 @@ describe('App', () => {
       { timeout: 3000 }
     )
   })
+
+  it('mounts the unconfirmed-deletion view without the global expiry guard', async () => {
+    render(<App />)
+    expect(screen.getByTestId('session-expiry-guard')).toBeInTheDocument()
+    const previous = window.location.pathname
+    try {
+      await act(async () => {
+        window.history.pushState({}, '', '/account-deletion-unconfirmed')
+        window.dispatchEvent(new PopStateEvent('popstate'))
+      })
+      expect(await screen.findByRole('heading', { name: 'Deletion could not be confirmed' })).toBeInTheDocument()
+      expect(screen.queryByTestId('session-expiry-guard')).not.toBeInTheDocument()
+    } finally {
+      await act(async () => {
+        window.history.pushState({}, '', previous)
+        window.dispatchEvent(new PopStateEvent('popstate'))
+      })
+    }
+  })
+
 })

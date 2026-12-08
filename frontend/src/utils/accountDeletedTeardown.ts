@@ -4,15 +4,15 @@ import { useAIStore } from '../stores/aiStore'
 import { useSessionExpiryStore } from '../stores/sessionExpiryStore'
 import { clearAllDrafts } from './drafts'
 import { clearReadingModeCache } from './readingModeCache'
+import { ACCOUNT_DELETED_PATH } from './accountDeletionSignals'
 
 interface AccountDeletedTeardown {
   targetUserId: string | null
   getActiveUserId: () => string | null
+  anotherAccountTookOver?: () => boolean
   navigate: NavigateFunction
   signOut: (options: { redirectUrl: string }) => void | Promise<void>
 }
-
-const ACCOUNT_DELETED_PATH = '/account-deleted'
 
 function warn(label: string, error: unknown): void {
   console.warn(`[account-deletion] teardown step "${label}" failed`, error instanceof Error ? error.name : 'unknown')
@@ -27,15 +27,19 @@ function safe(label: string, action: () => void): void {
 }
 
 export async function runAccountDeletedTeardown({
-  targetUserId, getActiveUserId, navigate, signOut,
+  targetUserId, getActiveUserId, anotherAccountTookOver, navigate, signOut,
 }: AccountDeletedTeardown): Promise<boolean> {
   const canTearDown = (): boolean => {
     const current = getActiveUserId()
-    return current === null || current === targetUserId
+    return !anotherAccountTookOver?.() && (current === null || current === targetUserId)
   }
   if (!canTearDown()) return false
 
   const expiry = useSessionExpiryStore.getState()
+  const restoreFlags = (): void => useSessionExpiryStore.setState({
+    accountDeleted: expiry.accountDeleted,
+    deliberateLogout: expiry.deliberateLogout,
+  })
   try {
     // The editor's navigation blocker reads this flag before it lets the deleted account leave.
     expiry.markAccountDeleted()
@@ -48,11 +52,13 @@ export async function runAccountDeletedTeardown({
     expiry.beginDeliberateLogout()
     await navigate(ACCOUNT_DELETED_PATH, { replace: true })
   } catch (error) {
-    useSessionExpiryStore.setState({
-      accountDeleted: expiry.accountDeleted,
-      deliberateLogout: expiry.deliberateLogout,
-    })
+    restoreFlags()
     throw error
+  }
+
+  if (anotherAccountTookOver?.()) {
+    restoreFlags()
+    return false
   }
 
   safe('sign-out', () => {

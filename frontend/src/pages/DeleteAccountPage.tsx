@@ -1,16 +1,32 @@
-import { useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { useClerk, useReverification, useUser } from '@clerk/clerk-react'
 import { isClerkAPIResponseError, isReverificationCancelledError } from '@clerk/clerk-react/errors'
-import type { UserResource } from '@clerk/shared/types'
 import { AppleRevocationInstructions } from '../components/AppleRevocationInstructions'
 import { isDevMode } from '../config'
 import { useAuthActions } from '../hooks/useAuthActions'
 import { usePageTitle } from '../hooks/usePageTitle'
 import { useSessionExpiryStore } from '../stores/sessionExpiryStore'
 import { runAccountDeletedTeardown } from '../utils/accountDeletedTeardown'
+import { navigateToDeletionView } from '../utils/accountDeletionNavigation'
+import {
+  ACCOUNT_DELETED_PATH, accountDeletionEvidence, DELETION_UNCONFIRMED_PATH, deletionViewMounted, DELETE_ACCOUNT_PATH,
+} from '../utils/accountDeletionSignals'
 
 const CONFIRMATION_WORD = 'DELETE'
+const CLERK_DELETION_UPDATE_WAIT_MS = 2000
+type UserResource = NonNullable<ReturnType<typeof useUser>['user']>
+
+type AttemptSignal = { kind: 'confirmed' } | { kind: 'verification-interrupted' }
+
+interface DeletionAttempt {
+  target: UserResource
+  targetId: string
+  phase: 'request' | 'verification' | 'settled'
+  verificationStarted: boolean
+  beginVerification: () => void
+  interruptVerification: () => void
+}
 
 class DeletionIdentityChangedError extends Error {}
 
@@ -52,83 +68,257 @@ function deleteFailure(error: unknown): Feedback {
   }
 }
 
+function UnconfirmedDeletionMessage(): ReactNode {
+  return (
+    <div className="space-y-3 text-sm text-gray-700">
+      <p role="alert">Check your internet connection and reload the Delete account page.</p>
+      <p>If the same account opens after you reload, deletion did not complete.</p>
+      <p>
+        A sign-in prompt only means this browser is signed out. It does not confirm deletion.
+        If you still cannot tell what happened, contact <a className="underline" href="mailto:support@tiddly.me">support@tiddly.me</a>.
+      </p>
+      <a className="inline-flex min-h-11 items-center font-medium text-blue-800 underline" href={DELETE_ACCOUNT_PATH}>
+        Reload the Delete account page
+      </a>
+    </div>
+  )
+}
+
+export function AccountDeletionUnconfirmed(): ReactNode {
+  usePageTitle('Deletion could not be confirmed')
+  const heading = useRef<HTMLHeadingElement>(null)
+  useEffect(() => {
+    heading.current?.focus()
+    deletionViewMounted.publish(DELETION_UNCONFIRMED_PATH)
+  }, [])
+  return (
+    <main className="mx-auto w-full max-w-xl space-y-5 px-4 py-6 sm:px-6 sm:py-10">
+      <h1 ref={heading} tabIndex={-1} className="text-2xl font-bold text-gray-900">Deletion could not be confirmed</h1>
+      <UnconfirmedDeletionMessage />
+    </main>
+  )
+}
+
 function SignedInDeleteAccountPage(): ReactNode {
   const { user } = useUser()
   const clerk = useClerk()
   const navigate = useNavigate()
   const { logout } = useAuthActions()
   const deletionPending = useSessionExpiryStore((state) => state.deletionPending)
-  const inFlight = useRef(false)
-  const [confirmation, setConfirmation] = useState('')
+  const activeAttempt = useRef<DeletionAttempt | null>(null)
+  const pageMounted = useRef(false)
+  const confirmationOwner = useRef<string | null>(null)
+  const displayedId = user?.id ?? null
+  const [confirmation, setConfirmation] = useState({ userId: displayedId, text: '' })
   const [feedback, setFeedback] = useState<Feedback | null>(null)
-  const confirmed = confirmation.trim().toUpperCase() === CONFIRMATION_WORD
+  const [unconfirmed, setUnconfirmed] = useState(false)
+  if (confirmation.userId !== displayedId) {
+    setConfirmation({ userId: displayedId, text: '' })
+  }
+  const confirmationText = confirmation.userId === displayedId ? confirmation.text : ''
+  const confirmed = confirmationText.trim().toUpperCase() === CONFIRMATION_WORD
 
-  const deleteAccount = useReverification(async (target: UserResource, targetId: string) => {
-    // Clerk deletes through /me, so the captured user object alone does not bind a retry to that identity.
-    if (clerk.user?.id !== targetId) throw new DeletionIdentityChangedError()
-    return target.delete()
+  useEffect(() => {
+    pageMounted.current = true
+    const unsubscribe = clerk.addListener(({ user: liveUser }) => {
+      if (confirmationOwner.current !== (liveUser?.id ?? null)) {
+        confirmationOwner.current = null
+        setConfirmation((previous) => previous.text ? { ...previous, text: '' } : previous)
+      }
+    })
+    return () => {
+      pageMounted.current = false
+      unsubscribe()
+      activeAttempt.current?.interruptVerification()
+    }
+  }, [clerk])
+
+  const deleteAccount = useReverification(async (attempt: DeletionAttempt) => {
+    // Clerk deletes through /me, so a captured user object does not bind a retry to that identity.
+    if (attempt.phase === 'settled' || clerk.user?.id !== attempt.targetId) {
+      throw new DeletionIdentityChangedError()
+    }
+    attempt.phase = 'request'
+    try {
+      return await attempt.target.delete()
+    } catch (error) {
+      if (
+        isClerkAPIResponseError(error) &&
+        error.errors.some(({ code }) => code === 'session_reverification_required')
+      ) {
+        attempt.beginVerification()
+      }
+      throw error
+    }
   })
 
   async function confirm(event: FormEvent<HTMLFormElement>): Promise<void> {
     event.preventDefault()
     const expiry = useSessionExpiryStore.getState()
-    if (!confirmed || inFlight.current || expiry.deletionPending) return
+    if (!confirmed || activeAttempt.current || expiry.deletionPending || unconfirmed) return
     if (!user) {
       setFeedback({ kind: 'error', text: 'Could not read your signed-in account. Reload the page and try again.' })
       return
     }
+    if (confirmationOwner.current !== user.id) return
 
-    const targetUser = user
     const targetUserId = user.id
-    inFlight.current = true
-    setFeedback(null)
+    let anotherAccountWasActive = false
+    let resolvedWithoutError = false
     let deleted = false
-    let handedOff = false
+    let notify!: (result: AttemptSignal) => void
+    const signal = new Promise<AttemptSignal>((resolve) => { notify = resolve })
+    const attempt: DeletionAttempt = {
+      target: user,
+      targetId: targetUserId,
+      phase: 'request',
+      verificationStarted: false,
+      beginVerification: () => {
+        if (attempt.verificationStarted || attempt.phase === 'settled') return
+        attempt.verificationStarted = true
+        attempt.phase = 'verification'
+        if (!pageMounted.current || clerk.user?.id !== targetUserId) attempt.interruptVerification()
+      },
+      interruptVerification: () => {
+        if (attempt.phase !== 'verification') return
+        attempt.phase = 'settled'
+        notify({ kind: 'verification-interrupted' })
+      },
+    }
+    const observeIdentity = (liveUser: UserResource | null | undefined): void => {
+      if (liveUser && liveUser.id !== targetUserId) anotherAccountWasActive = true
+      if (liveUser?.id !== targetUserId) attempt.interruptVerification()
+      if (
+        resolvedWithoutError && clerk.user !== undefined && clerk.user?.id !== targetUserId &&
+        !clerk.client?.signedInSessions.some((session) => session.user?.id === targetUserId)
+      ) {
+        notify({ kind: 'confirmed' })
+      }
+    }
+    const anotherAccountTookOver = (): boolean => {
+      observeIdentity(clerk.user)
+      return anotherAccountWasActive
+    }
+    const clearConfirmation = (): void => {
+      confirmationOwner.current = null
+      setConfirmation((previous) => ({ ...previous, text: '' }))
+    }
+    let stopObserving = (): void => {}
+    let stopEvidence = (): void => {}
+
+    activeAttempt.current = attempt
+    setFeedback(null)
     try {
       expiry.beginDeletion(targetUserId)
-      const result = await deleteAccount(targetUser, targetUserId)
+      stopObserving = clerk.addListener(({ user: liveUser }) => observeIdentity(liveUser))
+      stopEvidence = accountDeletionEvidence.subscribe((deletedUserId) => {
+        if (deletedUserId === targetUserId) notify({ kind: 'confirmed' })
+      })
+      observeIdentity(clerk.user)
+      const result = await Promise.race([
+        signal,
+        deleteAccount(attempt).then(
+          (value) => ({ kind: 'resolved', value }) as const,
+          (error: unknown) => ({ kind: 'rejected', error }) as const,
+        ),
+      ])
+      attempt.phase = 'settled'
+
+      if (result.kind === 'verification-interrupted') throw new DeletionIdentityChangedError()
+      if (result.kind === 'rejected' && (
+        isClerkAPIResponseError(result.error) ||
+        isReverificationCancelledError(result.error) ||
+        result.error instanceof DeletionIdentityChangedError
+      )) {
+        throw result.error
+      }
       // Clerk's wrapper resolves with this value when the retry after verification needs verification again.
-      if (hasClerkError(result)) {
+      if (result.kind === 'resolved' && hasClerkError(result.value)) {
         setFeedback({ kind: 'error', text: 'Could not verify your identity. Please try again.' })
         return
       }
 
-      deleted = true
-      handedOff = await runAccountDeletedTeardown({
+      if (result.kind === 'confirmed') {
+        deleted = true
+      } else if (result.kind === 'resolved') {
+        resolvedWithoutError = true
+        observeIdentity(clerk.user)
+        let timer: ReturnType<typeof setTimeout> | undefined
+        try {
+          // The browser SDK can publish the updated client after the delete promise settles.
+          const timeout = new Promise<false>((resolve) => {
+            timer = setTimeout(() => resolve(false), CLERK_DELETION_UPDATE_WAIT_MS)
+          })
+          deleted = await Promise.race([signal.then(({ kind }) => kind === 'confirmed'), timeout])
+        } finally {
+          clearTimeout(timer)
+        }
+      }
+
+      if (!deleted) {
+        clearConfirmation()
+        setUnconfirmed(true)
+        if (!anotherAccountTookOver()) {
+          await navigateToDeletionView(navigate, DELETION_UNCONFIRMED_PATH, () => !anotherAccountTookOver())
+        }
+        return
+      }
+
+      const handedOff = await runAccountDeletedTeardown({
         targetUserId,
         getActiveUserId: () => clerk.user?.id ?? null,
-        navigate,
+        anotherAccountTookOver,
+        navigate: async () => {
+          const destination = await navigateToDeletionView(navigate, ACCOUNT_DELETED_PATH, () => !anotherAccountTookOver())
+          if (destination === 'reloading') expiry.clearAccountDeleted()
+        },
         signOut: (options) => clerk.signOut(options),
       })
       if (!handedOff) {
         const email = accountEmail(clerk.user)
-        setConfirmation('')
+        clearConfirmation()
         setFeedback({
           kind: 'status',
           text: email
             ? `Your previous account was deleted. You are now signed in as ${email}.`
-            : 'Your previous account was deleted. You are signed in to a different account.',
+            : 'Your previous account was deleted. This tab switched accounts during deletion.',
         })
       }
     } catch (error) {
       if (deleted) {
-        setConfirmation('')
+        clearConfirmation()
         setFeedback({
           kind: 'error',
           text: 'Your account was deleted, but we could not open the confirmation page. Return to the homepage.',
         })
-      } else {
-        if (error instanceof DeletionIdentityChangedError) setConfirmation('')
+      } else if (
+        isClerkAPIResponseError(error) ||
+        isReverificationCancelledError(error) ||
+        error instanceof DeletionIdentityChangedError
+      ) {
+        if (error instanceof DeletionIdentityChangedError) clearConfirmation()
         setFeedback(deleteFailure(error))
+      } else {
+        clearConfirmation()
+        setUnconfirmed(true)
       }
     } finally {
-      // The confirmation page releases the hold after the router commits the transition.
-      if (!handedOff) {
-        if (deleted) expiry.finishDeletion()
-        else expiry.cancelDeletion()
-      }
-      inFlight.current = false
+      attempt.phase = 'settled'
+      stopObserving()
+      stopEvidence()
+      activeAttempt.current = null
+      if (deleted) expiry.finishDeletion()
+      else expiry.cancelDeletion()
     }
+  }
+
+  if (unconfirmed) {
+    return (
+      <section className="space-y-3">
+        <h2 className="font-semibold text-gray-900">Deletion could not be confirmed</h2>
+        <UnconfirmedDeletionMessage />
+      </section>
+    )
   }
 
   return (
@@ -174,8 +364,11 @@ function SignedInDeleteAccountPage(): ReactNode {
         <input
           id="delete-confirmation"
           type="text"
-          value={confirmation}
-          onChange={(event) => setConfirmation(event.target.value)}
+          value={confirmationText}
+          onChange={(event) => {
+            confirmationOwner.current = displayedId
+            setConfirmation({ userId: displayedId, text: event.target.value })
+          }}
           disabled={deletionPending}
           placeholder={CONFIRMATION_WORD}
           autoCapitalize="characters"
@@ -204,6 +397,7 @@ function SignedInDeleteAccountPage(): ReactNode {
 
 export function DeleteAccountPage(): ReactNode {
   usePageTitle('Delete account')
+  const deletionPending = useSessionExpiryStore((state) => state.deletionPending)
 
   return (
     <main className="mx-auto w-full max-w-xl space-y-5 px-4 py-6 sm:px-6 sm:py-10">
@@ -216,9 +410,15 @@ export function DeleteAccountPage(): ReactNode {
           </>
         )
         : <SignedInDeleteAccountPage />}
-      <Link to="/app/settings/account" className="inline-flex min-h-11 items-center text-sm font-medium text-blue-800 underline">
-        Back to Account settings
-      </Link>
+      {deletionPending ? (
+        <span aria-disabled="true" className="inline-flex min-h-11 items-center text-sm text-gray-500">
+          Back to Account settings
+        </span>
+      ) : (
+        <Link to="/app/settings/account" className="inline-flex min-h-11 items-center text-sm font-medium text-blue-800 underline">
+          Back to Account settings
+        </Link>
+      )}
     </main>
   )
 }

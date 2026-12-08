@@ -2,6 +2,7 @@ import axios, { type AxiosError, type InternalAxiosRequestConfig } from 'axios'
 import toast from 'react-hot-toast'
 import { config, isDevMode } from '../config'
 import { useSessionExpiryStore } from '../stores/sessionExpiryStore'
+import { accountDeletionEvidence } from '../utils/accountDeletionSignals'
 
 /**
  * Axios instance configured with the API base URL.
@@ -76,27 +77,13 @@ export interface PolicyVersions {
  * Sets up auth interceptors on the API instance.
  * Should be called once when the Clerk context is available.
  *
- * 401 Retry Strategy (the observable contract — one retry, then the expiry path):
- * When a request fails with 401, we retry once with `skipCache: true` to force
- * a freshly-minted session token instead of the ~60s cached one — this covers
- * a token that expired in flight. If the retry also 401s (or no token can be
- * minted at all), the session itself is gone.
+ * Retry an ordinary 401 once with a fresh token, sharing any refresh in flight.
+ * If the session is expired, park the request for in-place sign-in so the editor
+ * and its unsaved work stay mounted.
  *
- * Session expiry does NOT log the user out (plan M3 step 7): the request is
- * parked in the session-expiry store, the in-place re-auth dialog opens, and
- * on successful sign-in the parked request retries automatically — the save
- * the user attempted completes with nothing to redo. No navigation, no
- * queryClient.clear(); those happen only on deliberate logout.
- *
- * The shared `refreshPromise` prevents concurrent 401s from each forcing their
- * own server-side token mint - they all await the same refresh.
- *
- * Logging prefixed with [Auth] helps debug token expiration issues in production.
- *
- * A terminal `account_deleted` 401 is the exception to all of the above: the
- * account is gone, so there is nothing to refresh or re-auth into. It skips the
- * retry/park path entirely and hands off to `onAccountDeleted` (fired once, even
- * under concurrent 401s).
+ * A terminal account_deleted 401 goes to teardown instead of retry or expiry.
+ * While this tab handles deletion for the same sender, it takes the 401 only
+ * as evidence and leaves teardown to the confirmation handler.
  *
  * Returns a cleanup that ejects both interceptors, so an effect re-run (Strict
  * Mode, a `getToken` identity change) replaces rather than stacks handlers.
@@ -154,11 +141,12 @@ export function setupAuthInterceptor(
     async (error: AxiosError) => {
       if (error.response?.status === 401 && !isDevMode) {
         const sender = (error.config as { _senderUserId?: string | null } | undefined)?._senderUserId ?? null
-        if (sender !== null && sender === useSessionExpiryStore.getState().deletingUserId) {
-          return Promise.reject(error)
-        }
         // Match the stable error code, not the human-readable detail.
         const errorCode = (error.response.data as { error_code?: string } | undefined)?.error_code
+        if (sender !== null && sender === useSessionExpiryStore.getState().deletingUserId) {
+          if (errorCode === 'account_deleted') accountDeletionEvidence.publish(sender)
+          return Promise.reject(error)
+        }
         if (errorCode === 'account_deleted') {
           // A late response must not sign out a different or unverifiable active account.
           const current = getActiveUserId()
@@ -214,7 +202,7 @@ export function setupAuthInterceptor(
         }
 
         // Session expired: park the request for automatic retry after in-place
-        // re-auth. Never navigate, never clear state here (plan M3 step 7).
+        // re-auth without unmounting the editor.
         if (requestConfig) {
           return useSessionExpiryStore.getState().parkRequest(
             () => {

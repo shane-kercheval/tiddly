@@ -21,7 +21,7 @@ interface SessionExpiryState {
   /** Allows the terminal deletion navigation to bypass the unsaved-changes blocker. */
   accountDeleted: boolean
   deletionPending: boolean
-  /** Keep the successful deletion's sender for late 401s, even after another sign-in. */
+  /** Keep the sender after confirmed deletion to reject late 401s. Otherwise clear it when the attempt ends. */
   deletingUserId: string | null
   pending: PendingRequest[]
 }

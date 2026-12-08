@@ -52,6 +52,7 @@ function AuthenticatedRoute(): ReactNode {
   // Sticky "has been signed in during this mount" — render-adjust pattern,
   // so the became-signed-out decision is available in the same render.
   const [wasAuthenticated, setWasAuthenticated] = useState(isAuthenticated)
+  // Clerk clears userId at sign-out, so keep the identity whose session just ended.
   const [lastUserId, setLastUserId] = useState(isAuthenticated ? userId : null)
   if (isAuthenticated && userId !== null && userId !== lastUserId) {
     setLastUserId(userId)

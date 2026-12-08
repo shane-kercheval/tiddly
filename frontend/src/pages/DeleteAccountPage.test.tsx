@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { ClerkInstanceContext, UserContext } from '@clerk/shared/react'
 import { ClerkAPIResponseError } from '@clerk/shared/error'
-import type { UserResource } from '@clerk/shared/types'
+import type { useUser } from '@clerk/clerk-react'
 import type { ComponentProps, ReactNode } from 'react'
 import {
   createMemoryRouter, Link, MemoryRouter, Route, RouterProvider, Routes, useLocation,
@@ -10,15 +10,20 @@ import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } fr
 import { ProtectedRoute } from '../components/ProtectedRoute'
 import { useUnsavedChangesWarning } from '../hooks/useUnsavedChangesWarning'
 import { queryClient } from '../queryClient'
+import { api, setupAuthInterceptor } from '../services/api'
 import { useAIStore } from '../stores/aiStore'
 import { useSessionExpiryStore } from '../stores/sessionExpiryStore'
 import { readReadingMode, writeReadingMode } from '../utils/readingModeCache'
 import { AccountDeleted } from './AccountDeleted'
-import { DeleteAccountPage } from './DeleteAccountPage'
+import { AccountDeletionUnconfirmed, DeleteAccountPage } from './DeleteAccountPage'
+
+type UserResource = NonNullable<ReturnType<typeof useUser>['user']>
 
 let mockDevMode: boolean
 let renderedUser: UserResource | null
 const logout = vi.fn()
+const replaceLocation = vi.fn()
+vi.mock('../utils/replaceLocation', () => ({ replaceLocation: (url: string) => replaceLocation(url) }))
 
 vi.mock('../config', () => ({
   get isDevMode() { return mockDevMode },
@@ -44,7 +49,9 @@ function fixtureUser(id: string, emailAddress: string, options: Partial<UserReso
     emailAddresses: [{ emailAddress }],
     externalAccounts: [],
     passwordEnabled: false,
-    delete: vi.fn<() => Promise<void>>().mockResolvedValue(undefined),
+    delete: vi.fn(async () => {
+      if (clerk.user?.id === id) switchIdentity(null)
+    }),
     ...options,
   } as UserResource
 }
@@ -56,7 +63,23 @@ interface ReverificationPrompt {
 
 const openVerification = vi.fn<(prompt: ReverificationPrompt) => void>()
 const signOut = vi.fn().mockResolvedValue(undefined)
-const clerk = { user: null as UserResource | null, __internal_openReverification: openVerification, signOut }
+type IdentityListener = (resources: { user: UserResource | null }) => void
+const identityListeners = new Set<IdentityListener>()
+const clerk = {
+  user: null as UserResource | null,
+  __internal_openReverification: openVerification,
+  signOut,
+  addListener: (listener: IdentityListener): (() => void) => {
+    identityListeners.add(listener)
+    return () => { identityListeners.delete(listener) }
+  },
+}
+
+function switchIdentity(user: UserResource | null): void {
+  clerk.user = user
+  renderedUser = user
+  for (const listener of identityListeners) listener({ user })
+}
 type ClerkContextValue = NonNullable<ComponentProps<typeof ClerkInstanceContext.Provider>['value']>
 
 function WithClerk({ children }: { children: ReactNode }): ReactNode {
@@ -84,6 +107,7 @@ function memoryTree(): ReactNode {
             <Route path="/app/delete-account" element={<DeleteAccountPage />} />
           </Route>
           <Route path="/account-deleted" element={<AccountDeleted />} />
+          <Route path="/account-deletion-unconfirmed" element={<AccountDeletionUnconfirmed />} />
           <Route path="/" element={<div>Home</div>} />
         </Routes>
       </MemoryRouter>
@@ -108,6 +132,7 @@ function dataRouter(extra?: ReactNode): ReturnType<typeof createMemoryRouter> {
       children: [{ path: '/app/delete-account', element: <><DeleteAccountPage />{extra}</> }],
     },
     { path: '/account-deleted', element: <AccountDeleted /> },
+    { path: '/account-deletion-unconfirmed', element: <AccountDeletionUnconfirmed /> },
     { path: '/', element: <div>Home</div> },
   ], { initialEntries: ['/app/delete-account'] })
 }
@@ -132,7 +157,10 @@ function holdDelete(user: UserResource): () => void {
   vi.mocked(user.delete).mockImplementationOnce(() => new Promise<void>((resolve) => {
     resolveDelete = resolve
   }))
-  return () => resolveDelete()
+  return () => {
+    if (clerk.user?.id === user.id) switchIdentity(null)
+    resolveDelete()
+  }
 }
 
 function clerkError(code: string, message: string): ClerkAPIResponseError {
@@ -169,6 +197,8 @@ describe('DeleteAccountPage', () => {
 
   afterEach(() => {
     vi.restoreAllMocks()
+    vi.useRealTimers()
+    identityListeners.clear()
     useAIStore.getState().clearAllKeys()
     localStorage.clear()
   })
@@ -194,6 +224,41 @@ describe('DeleteAccountPage', () => {
     expect(useSessionExpiryStore.getState().deletionPending).toBe(false)
   })
 
+  it.each([
+    { label: 'switching from A to B', next: 'userB' },
+    { label: 'signing out and returning as A', next: 'userA' },
+  ])('requires fresh confirmation after $label', ({ next }) => {
+    const { rerender } = render(memoryTree())
+    fireEvent.change(confirmationInput(), { target: { value: 'DELETE' } })
+    expect(screen.getByRole('button', { name: 'Delete account' })).toBeEnabled()
+
+    const nextAccount = next === 'userA' ? accountA : fixtureUser('userB', 'bob@example.com')
+    if (next === 'userA') {
+      switchIdentity(null)
+      rerender(memoryTree())
+    }
+    switchIdentity(nextAccount)
+    rerender(memoryTree())
+
+    expect(confirmationInput()).toHaveValue('')
+    expect(screen.getByRole('button', { name: 'Delete account' })).toBeDisabled()
+    fireEvent.submit(form())
+    expect(nextAccount.delete).not.toHaveBeenCalled()
+  })
+
+  it('disables the Account settings link until the attempt settles', async () => {
+    const resolve = holdDelete(accountA)
+    render(memoryTree())
+    expect(screen.getByRole('link', { name: 'Back to Account settings' })).toBeInTheDocument()
+    confirmWith()
+    expect(screen.queryByRole('link', { name: 'Back to Account settings' })).not.toBeInTheDocument()
+    expect(screen.getByText('Back to Account settings')).toHaveAttribute('aria-disabled', 'true')
+    await act(async () => {
+      switchIdentity(null)
+      resolve()
+    })
+  })
+
   it('accepts trimmed, mixed-case confirmation and calls delete once for two submissions', async () => {
     const resolve = holdDelete(accountA)
     render(memoryTree())
@@ -216,6 +281,7 @@ describe('DeleteAccountPage', () => {
     vi.mocked(accountA.delete).mockImplementationOnce(async () => {
       const { deletionPending, deletingUserId } = useSessionExpiryStore.getState()
       expiryAtDelete(deletionPending, deletingUserId)
+      switchIdentity(null)
     })
     render(memoryTree())
     confirmWith()
@@ -251,20 +317,95 @@ describe('DeleteAccountPage', () => {
     }
   })
 
-  it.each([
-    { error: clerkError('delete_self_disabled', 'Account deletion is disabled.'), text: 'Account deletion is disabled.' },
-    { error: new Error('Offline'), text: 'Could not delete your account right now. Please try again.' },
-  ])('clears the hold and announces a deletion failure ($text)', async ({ error, text }) => {
-    vi.mocked(accountA.delete).mockRejectedValueOnce(error)
+  it('announces a Clerk API rejection and clears the hold without teardown', async () => {
+    vi.mocked(accountA.delete).mockRejectedValueOnce(clerkError('delete_self_disabled', 'Account deletion is disabled.'))
     render(memoryTree())
     confirmWith()
-    expect(await screen.findByRole('alert')).toHaveTextContent(text)
+    expect(await screen.findByRole('alert')).toHaveTextContent('Account deletion is disabled.')
     expectNoTeardown()
     expect(useSessionExpiryStore.getState().deletingUserId).toBeNull()
     expect(screen.getByRole('button', { name: 'Delete account' })).toBeEnabled()
   })
 
-  it('opens the real Clerk reverification wrapper and retries the captured user', async () => {
+  it('does not call a resolved deletion successful while Clerk still holds A', async () => {
+    vi.useFakeTimers()
+    vi.mocked(accountA.delete).mockResolvedValueOnce(undefined)
+    localStorage.setItem('tiddly:draft:note:fixture', 'draft')
+    render(memoryTree())
+    confirmWith()
+    await act(async () => { await vi.advanceTimersByTimeAsync(3000) })
+
+    expect(screen.getByRole('heading', { name: 'Deletion could not be confirmed' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Reload the Delete account page' })).toHaveAttribute('href', '/app/delete-account')
+    expect(clearQueryCache).not.toHaveBeenCalled()
+    expect(localStorage.getItem('tiddly:draft:note:fixture')).toBe('draft')
+    expect(signOut).not.toHaveBeenCalled()
+    expect(useSessionExpiryStore.getState().deletionPending).toBe(false)
+  })
+
+  it('waits for Clerk to drop A after the deletion response resolves', async () => {
+    const { rerender } = render(memoryTree())
+    vi.mocked(accountA.delete).mockResolvedValueOnce(undefined)
+    confirmWith()
+    await act(async () => {})
+    expect(clearQueryCache).not.toHaveBeenCalled()
+    expect(useSessionExpiryStore.getState().deletionPending).toBe(true)
+
+    await act(async () => {
+      switchIdentity(null)
+      rerender(memoryTree())
+    })
+    expect(screen.getByRole('heading', { name: 'Account deleted' })).toBeInTheDocument()
+    expect(useSessionExpiryStore.getState().deletionPending).toBe(false)
+  })
+
+  it.each([false, true])('shows unknown transport outcome without teardown or expiry (signed out: %s)', async (signedOut) => {
+    let reject!: (error: Error) => void
+    vi.mocked(accountA.delete).mockImplementationOnce(() => new Promise((_resolve, fail) => { reject = fail }))
+    const { rerender } = render(memoryTree())
+    const expired: boolean[] = []
+    const unsubscribe = useSessionExpiryStore.subscribe((state) => expired.push(state.expired))
+    try {
+      confirmWith()
+      if (signedOut) {
+        switchIdentity(null)
+        rerender(memoryTree())
+      }
+      await act(async () => reject(new Error('Offline')))
+      expect(screen.getByRole('heading', { name: 'Deletion could not be confirmed' })).toBeInTheDocument()
+      expect(screen.getByText(/A sign-in prompt only means this browser is signed out/)).toBeInTheDocument()
+      expect(clearQueryCache).not.toHaveBeenCalled()
+      expect(signOut).not.toHaveBeenCalled()
+      expect(expired).not.toContain(true)
+      expect(useSessionExpiryStore.getState().deletionPending).toBe(false)
+    } finally {
+      unsubscribe()
+    }
+  })
+
+  it('uses a matching backend deletion response when the Clerk response is lost', async () => {
+    let reject!: (error: Error) => void
+    vi.mocked(accountA.delete).mockImplementationOnce(() => new Promise((_resolve, fail) => { reject = fail }))
+    const eject = setupAuthInterceptor(async () => `fixture.${btoa(JSON.stringify({ sub: 'userA' }))}.fixture`, vi.fn(), () => 'userA')
+    try {
+      render(memoryTree())
+      confirmWith()
+      await act(async () => {
+        await expect(api.get('/fixture', {
+          adapter: async (config) => { throw { config, response: { status: 401, data: { error_code: 'account_deleted' } } } },
+        })).rejects.toMatchObject({ response: { status: 401 } })
+        reject(new Error('Response lost'))
+      })
+
+      expect(screen.getByRole('heading', { name: 'Account deleted' })).toBeInTheDocument()
+      expect(clearQueryCache).toHaveBeenCalledOnce()
+      expect(useSessionExpiryStore.getState().deletionPending).toBe(false)
+    } finally {
+      eject()
+    }
+  })
+
+  it('opens Clerk reverification and retries even if React no longer has the user', async () => {
     const { rerender } = render(memoryTree())
     const prompt = await triggerVerification(accountA)
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
@@ -311,6 +452,68 @@ describe('DeleteAccountPage', () => {
     expect(useSessionExpiryStore.getState().deletingUserId).toBeNull()
     expect(accountA.delete).toHaveBeenCalledOnce()
     expect(accountB.delete).not.toHaveBeenCalled()
+  })
+
+  it('releases a verification with no callbacks on identity loss and ignores a late completion', async () => {
+    const { rerender } = render(memoryTree())
+    const prompt = await triggerVerification(accountA)
+
+    await act(async () => {
+      switchIdentity(null)
+      rerender(memoryTree())
+    })
+    expect(useSessionExpiryStore.getState().deletionPending).toBe(false)
+    expect(screen.queryByRole('button', { name: 'Deleting account...' })).not.toBeInTheDocument()
+
+    switchIdentity(accountA)
+    rerender(memoryTree())
+    await act(async () => prompt.afterVerification())
+    expect(accountA.delete).toHaveBeenCalledOnce()
+    expect(clearQueryCache).not.toHaveBeenCalled()
+    expect(signOut).not.toHaveBeenCalled()
+  })
+
+  it("keeps B's expiry and parked work if B took over and signed out before A's deletion settled", async () => {
+    const resolve = holdDelete(accountA)
+    const { rerender } = render(memoryTree())
+    confirmWith()
+    const accountB = fixtureUser('userB', 'bob@example.com')
+    switchIdentity(accountB)
+    rerender(memoryTree())
+    const parked = useSessionExpiryStore.getState().parkRequest(vi.fn().mockResolvedValue('saved'), new Error('401'), 'userB')
+    void parked.catch(() => {})
+    switchIdentity(null)
+    rerender(memoryTree())
+
+    await act(async () => resolve())
+    expect(clearQueryCache).not.toHaveBeenCalled()
+    expect(signOut).not.toHaveBeenCalled()
+    expect(useSessionExpiryStore.getState()).toMatchObject({ expired: true, deletionPending: false, deletingUserId: 'userA' })
+    expect(useSessionExpiryStore.getState().pending).toHaveLength(1)
+    expect(screen.getByTestId('path')).toHaveTextContent('/app/delete-account')
+    useSessionExpiryStore.getState().resumeAll()
+    await expect(parked).resolves.toBe('saved')
+  })
+
+  it('observes account takeover even after the deletion page unmounts', async () => {
+    const resolve = holdDelete(accountA)
+    const router = dataRouter()
+    render(<WithClerk><RouterProvider router={router} /></WithClerk>)
+    confirmWith()
+    await act(async () => router.navigate('/'))
+    expect(screen.getByText('Home')).toBeInTheDocument()
+
+    await act(async () => {
+      switchIdentity(fixtureUser('userB', 'bob@example.com'))
+      switchIdentity(null)
+      resolve()
+    })
+    expect(router.state.location.pathname).toBe('/')
+    expect(clearQueryCache).not.toHaveBeenCalled()
+    expect(replaceLocation).not.toHaveBeenCalled()
+    expect(signOut).not.toHaveBeenCalled()
+    expect(useSessionExpiryStore.getState()).toMatchObject({ deletionPending: false, deletingUserId: 'userA' })
+    expect(identityListeners.size).toBe(0)
   })
 
   it("leaves B signed in with unsaved-change protection if A's delete succeeds after the switch", async () => {
@@ -374,19 +577,32 @@ describe('DeleteAccountPage', () => {
     expect(warn).toHaveBeenCalledWith(expect.stringContaining('sign-out'), 'Error')
   })
 
-  it.each([
-    { label: 'throws', navigate: () => { throw new Error('Navigation failed') } },
-    { label: 'rejects', navigate: () => Promise.reject(new Error('Navigation failed')) },
-  ])('releases the hold if terminal navigation $label', async ({ navigate }) => {
+  it.each(['throws', 'rejects', 'is superseded'])('loads confirmation directly when signed-out navigation %s', async (mode) => {
+    vi.useFakeTimers()
+    const resolve = holdDelete(accountA)
     const router = dataRouter()
-    vi.spyOn(router, 'navigate').mockImplementationOnce(navigate)
-    render(<WithClerk><RouterProvider router={router} /></WithClerk>)
-    confirmWith()
-    expect(await screen.findByRole('alert')).toHaveTextContent(/your account was deleted.*could not open the confirmation page/i)
-    expect(useSessionExpiryStore.getState()).toMatchObject({
-      deletionPending: false, accountDeleted: false, deliberateLogout: false, deletingUserId: 'userA',
+    const navigate = router.navigate
+    vi.spyOn(router, 'navigate').mockImplementationOnce((to, options) => {
+      if (mode === 'throws') throw new Error('Navigation failed')
+      if (mode === 'rejects') return Promise.reject(new Error('Navigation failed'))
+      if (typeof to === 'number') throw new Error('Expected a path')
+      const confirmation = navigate(to, options)
+      return Promise.all([confirmation, navigate('/')]).then(() => {})
     })
-    expect(signOut).not.toHaveBeenCalled()
+    const tree = (): ReactNode => <WithClerk><RouterProvider router={router} /></WithClerk>
+    const { rerender } = render(tree())
+    confirmWith()
+    switchIdentity(null)
+    rerender(tree())
+
+    await act(async () => {
+      resolve()
+      await vi.advanceTimersByTimeAsync(3000)
+    })
+    expect(replaceLocation).toHaveBeenCalledExactlyOnceWith('/account-deleted')
+    expect(useSessionExpiryStore.getState()).toMatchObject({
+      deletionPending: false, accountDeleted: false, deletingUserId: 'userA', expired: false,
+    })
   })
 
   it('shows the signed-in account, uses the usual logout, and links to Apple and the policy', () => {

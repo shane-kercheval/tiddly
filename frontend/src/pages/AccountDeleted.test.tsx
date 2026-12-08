@@ -25,6 +25,12 @@ describe('AccountDeleted', () => {
     expect(useSessionExpiryStore.getState().accountDeleted).toBe(false)
   })
 
+  it('sets the confirmation title and focuses its heading', () => {
+    render(<MemoryRouter><AccountDeleted /></MemoryRouter>)
+    expect(document.title).toBe('Account deleted - Tiddly')
+    expect(screen.getByRole('heading', { name: 'Account deleted' })).toHaveFocus()
+  })
+
   it('ends the route hold on mount without forgetting the deleted sender', () => {
     useSessionExpiryStore.setState({ deletionPending: true, deletingUserId: 'userA' })
     render(<MemoryRouter><AccountDeleted /></MemoryRouter>)
