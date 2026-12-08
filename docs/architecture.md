@@ -106,7 +106,7 @@ flowchart LR
 - Data fetching: TanStack React Query v5 with a shared `queryClient`; hooks grouped by domain (`useBookmarksQuery`, `useBookmarkMutations`, ...)
 - Routing: React Router v7 with `createBrowserRouter`; top-level regions include the content views (`/bookmarks`, `/notes`, `/prompts`), settings, docs hub, and public marketing pages
 - Editor: Milkdown (markdown) for notes/descriptions; CodeMirror with Nunjucks highlighting for prompt templates
-- Auth: `@clerk/clerk-react` (modal sign-in/sign-up; ~60s session tokens auto-refreshed by clerk-js — no client-held refresh token); axios interceptor fetches `getToken()` per request, retries a 401 once with `skipCache: true`, then parks the request in the session-expiry store for in-place re-auth (never logout/navigation on expiry — teardown happens only on deliberate logout). The auth-provider SDK is lint-restricted to `AuthProvider.tsx` plus the two prebuilt-UI mounts (`SessionExpiredDialog`, `SettingsAccount`).
+- Web auth uses `@clerk/clerk-react` for modal sign-in and sign-up. Clerk refreshes its session tokens in the background. The Axios interceptor calls `getToken()` per request. For a session-expiry 401, it retries once with `skipCache: true` and then parks the request for in-place sign-in. ESLint restricts the Clerk SDK to `AuthProvider.tsx` and three production exceptions. `SessionExpiredDialog` and `SettingsAccount` mount Clerk UI, and `DeleteAccountPage` uses Clerk's reverification wrapper.
 - Error handling: axios response interceptor centralizes 401 (re-auth), 402 (quota), 429 (rate limit)
 - Every request sends `X-Request-Source: web` for server-side audit/source detection
 
@@ -280,6 +280,8 @@ Policy acceptance is **not** part of this pipeline. The blocking consent gate (H
 - `get_current_user_ai` — session-only, no *global* rate limit. AI endpoints apply a separate `AI_PLATFORM`/`AI_BYOK` bucket.
 
 ### Inbound webhooks (Clerk → backend)
+
+The web page at `/app/delete-account` calls Clerk's `user.delete()`, and the `user.deleted` webhook removes the account's data from Tiddly.
 
 `POST /webhooks/clerk` (`api/routers/webhooks.py`) is the first **inbound provider-calls-us** surface: Clerk (via Svix) delivers events to it. Currently subscribed to `user.deleted` only — the account-deletion sync (a Clerk-side deletion removes the identity; this handler removes the data). Design rules, in order of importance:
 

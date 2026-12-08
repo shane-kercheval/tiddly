@@ -27,6 +27,7 @@ const PromptDetail = lazy(() => import('./pages/PromptDetail').then(m => ({ defa
 const PublicBookmark = lazy(() => import('./pages/PublicBookmark').then(m => ({ default: m.PublicBookmark })))
 const PublicNote = lazy(() => import('./pages/PublicNote').then(m => ({ default: m.PublicNote })))
 const PublicPrompt = lazy(() => import('./pages/PublicPrompt').then(m => ({ default: m.PublicPrompt })))
+const DeleteAccountPage = lazy(() => import('./pages/DeleteAccountPage').then(m => ({ default: m.DeleteAccountPage })))
 const SaveSharedRedirect = lazy(() => import('./pages/SaveSharedRedirect').then(m => ({ default: m.SaveSharedRedirect })))
 
 // Lazy-loaded settings pages
@@ -163,10 +164,9 @@ const router = createBrowserRouter([
           {
             element: <AppLayout />,
             children: [
-              // In-app save target for the public "Save to Tiddly" flow.
-              // Sibling of Layout (not a child) so it renders without the app
-              // shell's sidebar/filters/tags fetches.
+              // Standalone routes avoid the app shell's sidebar and data fetches.
               { path: '/app/save-shared/:type/:token', element: <SaveSharedRedirect /> },
+              { path: '/app/delete-account', element: <DeleteAccountPage /> },
               {
                 element: <Layout />,
                 children: [
@@ -227,6 +227,7 @@ const router = createBrowserRouter([
  * - App routes (authentication required):
  *   - /app : Redirects to /app/content
  *   - /app/save-shared/:type/:token : Save-a-copy target for the public share flow
+ *   - /app/delete-account : Standalone account deletion
  *   - /app/content : Unified view - all content (bookmarks + notes + prompts)
  *   - /app/content/archived : Archived content
  *   - /app/content/trash : Deleted content

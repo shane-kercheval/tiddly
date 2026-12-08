@@ -57,7 +57,8 @@ export const SETTINGS_ROUTES: SettingsRoute[] = [
     searchText:
       'account security password change update sessions devices sign out active '
       + 'sessions manage login sign-in methods email google social connected '
-      + 'accounts profile clerk authentication two factor security settings',
+      + 'accounts profile clerk authentication two factor security settings '
+      + 'delete account remove account close account erase permanent deletion',
   },
   {
     path: '/app/settings/tags',

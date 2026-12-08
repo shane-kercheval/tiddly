@@ -41,6 +41,10 @@ describe('findMatchingRoute', () => {
     expect(findMatchingRoute('/docs')).toBe('/docs')
   })
 
+  it('matches the standalone delete account page', () => {
+    expect(findMatchingRoute('/app/delete-account')).toBe('/app/delete-account')
+  })
+
   it('should return exact match for settings paths', () => {
     expect(findMatchingRoute('/app/settings/general')).toBe('/app/settings/general')
     expect(findMatchingRoute('/app/settings/ai')).toBe('/app/settings/ai')

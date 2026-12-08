@@ -42,6 +42,8 @@ const routeImports: Record<string, () => Promise<unknown>> = {
   '/app/notes': () => import('./pages/NoteDetail'),
   '/app/prompts': () => import('./pages/PromptDetail'),
 
+  '/app/delete-account': () => import('./pages/DeleteAccountPage'),
+
   // App settings pages
   '/app/settings/general': () => import('./pages/settings/SettingsGeneral'),
   '/app/settings/account': () => import('./pages/settings/SettingsAccount'),
