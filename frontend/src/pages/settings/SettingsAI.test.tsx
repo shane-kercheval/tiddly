@@ -315,6 +315,20 @@ describe('SettingsAI', () => {
       await expandSuggestions(user)
       expect(screen.getByLabelText(/API Key/)).toHaveValue('fake-key-1')
     })
+
+    it("renders every use case after loading the account's own stored map that has only a suggestions row", async () => {
+      localStorage.setItem('tiddly:unowned-storage-claimed', 'userA')
+      localStorage.setItem('tiddly:u:userA:ai-config', storedAIConfig({ suggestions: { apiKey: 'fake-key-1', model: null } }))
+      preparePageOwner('userA', true)
+
+      const user = renderPage()
+
+      await waitFor(() => {
+        expect(screen.getByRole('button', { name: /Chat configuration/ })).toBeInTheDocument()
+      })
+      await expandSuggestions(user)
+      expect(screen.getByLabelText(/API Key/)).toHaveValue('fake-key-1')
+    })
   })
 
   describe('the stored key across accounts', () => {

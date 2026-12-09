@@ -2,7 +2,7 @@
  * Tests for useAIStore — per-use-case API key and model configuration.
  */
 import { describe, it, expect, beforeEach, vi } from 'vitest'
-import { isWellFormedUseCaseConfigs, normalizeUseCaseConfigs, useAIStore } from './aiStore'
+import { readStoredAIConfig, useAIStore } from './aiStore'
 import { setPageOwnerForTests } from '../utils/pageSession'
 import { aiConfigRows, storedAIConfig } from '../test/aiConfigStorage'
 
@@ -190,6 +190,44 @@ describe('useAIStore persistence', () => {
     expect(localStorage.getItem('tiddly:u:userA:ai-config')).toBe(stored)
   })
 
+  it('loads a stored map with only a suggestions row as all four rows, with the actions still working', async () => {
+    setPageOwnerForTests('userA')
+    localStorage.setItem('tiddly:u:userA:ai-config', storedAIConfig({ suggestions: { apiKey: 'fake-key-1', model: null } }))
+
+    await useAIStore.persist.rehydrate()
+
+    expect(useAIStore.getState().useCaseConfigs).toEqual(aiConfigRows({ suggestions: { apiKey: 'fake-key-1', model: null } }))
+    useAIStore.getState().setModel('chat', 'openai/gpt-4o')
+    expect(useAIStore.getState().getConfig('chat')).toEqual({ apiKey: null, model: 'openai/gpt-4o' })
+  })
+
+  it('loads a stored key or model that is blank or not a string as empty', async () => {
+    setPageOwnerForTests('userA')
+    localStorage.setItem('tiddly:u:userA:ai-config', storedAIConfig({
+      ...aiConfigRows(),
+      suggestions: { apiKey: '   ', model: 42 },
+      chat: { apiKey: 7, model: '' },
+    }))
+
+    await useAIStore.persist.rehydrate()
+
+    expect(useAIStore.getState().useCaseConfigs).toEqual(aiConfigRows())
+  })
+
+  it('keeps the configuration in memory when nothing is stored, and when the stored map is not an object', async () => {
+    // Before the owner: a set on an owned page writes the entry.
+    useAIStore.setState({ useCaseConfigs: aiConfigRows({ suggestions: { apiKey: 'fake-key-1', model: null } }) })
+    setPageOwnerForTests('userA')
+    expect(localStorage.getItem('tiddly:u:userA:ai-config')).toBeNull()
+
+    await useAIStore.persist.rehydrate()
+    expect(useAIStore.getState().useCaseConfigs).toEqual(aiConfigRows({ suggestions: { apiKey: 'fake-key-1', model: null } }))
+
+    localStorage.setItem('tiddly:u:userA:ai-config', storedAIConfig(null))
+    await useAIStore.persist.rehydrate()
+    expect(useAIStore.getState().useCaseConfigs).toEqual(aiConfigRows({ suggestions: { apiKey: 'fake-key-1', model: null } }))
+  })
+
   it('does not load when the module is created', async () => {
     vi.resetModules()
     const session = await import('../utils/pageSession')
@@ -206,10 +244,14 @@ describe('useAIStore persistence', () => {
   })
 })
 
-describe('the stored AI configuration map', () => {
-  it('is well-formed when every use case has a row whose key and model are each a string or null', () => {
-    expect(isWellFormedUseCaseConfigs(aiConfigRows({ chat: { apiKey: 'k', model: null } }))).toBe(true)
-    expect(isWellFormedUseCaseConfigs({ ...aiConfigRows(), unknown: 5 })).toBe(true)
+describe('reading a stored AI configuration', () => {
+  function read(useCaseConfigs: unknown): ReturnType<typeof readStoredAIConfig> {
+    return readStoredAIConfig(storedAIConfig(useCaseConfigs))
+  }
+
+  it('reads a map as well-formed when every use case has a row whose key and model are each a string or null', () => {
+    expect(read(aiConfigRows({ chat: { apiKey: 'k', model: null } }))?.wellFormed).toBe(true)
+    expect(read({ ...aiConfigRows(), unknown: 5 })?.wellFormed).toBe(true)
   })
 
   it.each([
@@ -218,30 +260,39 @@ describe('the stored AI configuration map', () => {
     { label: 'a row that is an array', map: { ...aiConfigRows(), chat: [] } },
     { label: 'a key that is a number', map: { ...aiConfigRows(), chat: { apiKey: 5, model: null } } },
     { label: 'a missing model', map: { ...aiConfigRows(), chat: { apiKey: null } } },
-  ])('is not well-formed with $label', ({ map }) => {
-    expect(isWellFormedUseCaseConfigs(map as Record<string, unknown>)).toBe(false)
+  ])('reads a map with $label as not well-formed', ({ map }) => {
+    expect(read(map)?.wellFormed).toBe(false)
   })
 
-  it('normalizes a map with only a suggestions row to all four rows', () => {
-    expect(normalizeUseCaseConfigs({ suggestions: { apiKey: 'fake-key-1', model: 'openai/gpt-4o' } })).toEqual(
+  it('gives a map with only a suggestions row all four rows', () => {
+    expect(read({ suggestions: { apiKey: 'fake-key-1', model: 'openai/gpt-4o' } })?.configs).toEqual(
       aiConfigRows({ suggestions: { apiKey: 'fake-key-1', model: 'openai/gpt-4o' } }),
     )
   })
 
-  it('normalizes a row that is not an object to the default, a key that is not a string to null, and drops unknown use cases', () => {
-    expect(normalizeUseCaseConfigs({
+  it('gives a row that is not an object the default, a key that is not a string null, and drops unknown use cases', () => {
+    expect(read({
       suggestions: 'fake-key-1',
       transform: { apiKey: 42, model: 'openai/gpt-4o' },
       chat: null,
       unknown_use_case: { apiKey: 'fake-other', model: null },
-    })).toEqual(aiConfigRows({ transform: { apiKey: null, model: 'openai/gpt-4o' } }))
+    })?.configs).toEqual(aiConfigRows({ transform: { apiKey: null, model: 'openai/gpt-4o' } }))
   })
 
-  it('normalizes an empty or whitespace-only key or model to null', () => {
-    expect(normalizeUseCaseConfigs({
+  it('reads an empty or whitespace-only key or model as null', () => {
+    expect(read({
       ...aiConfigRows(),
       suggestions: { apiKey: '', model: '   ' },
       chat: { apiKey: ' fake-key-1 ', model: '\t' },
-    })).toEqual(aiConfigRows({ chat: { apiKey: ' fake-key-1 ', model: null } }))
+    })?.configs).toEqual(aiConfigRows({ chat: { apiKey: ' fake-key-1 ', model: null } }))
+  })
+
+  it.each([
+    { label: 'text that is not JSON', value: '{not json' },
+    { label: 'a value with no state', value: JSON.stringify({ version: 0 }) },
+    { label: 'a map that is null', value: storedAIConfig(null) },
+    { label: 'a map that is an array', value: storedAIConfig([]) },
+  ])('reads nothing from $label', ({ value }) => {
+    expect(readStoredAIConfig(value)).toBeNull()
   })
 })

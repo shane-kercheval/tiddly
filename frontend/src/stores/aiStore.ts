@@ -41,7 +41,7 @@ export function defaultConfigs(): Record<AIUseCase, UseCaseConfig> {
 export const AI_CONFIG_STORAGE_NAME = 'ai-config'
 const AI_CONFIG_VERSION = 0
 
-export function isPlainObject(value: unknown): value is Record<string, unknown> {
+function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
@@ -54,7 +54,7 @@ function nonBlankString(value: unknown): string | null {
 }
 
 /** True when every use case has a row whose key and model are each a string or null, which is what this store writes. */
-export function isWellFormedUseCaseConfigs(map: Record<string, unknown>): boolean {
+function isWellFormedUseCaseConfigs(map: Record<string, unknown>): boolean {
   return ALL_USE_CASES.every((useCase) => {
     const row = map[useCase]
     return isPlainObject(row) && isStringOrNull(row.apiKey) && isStringOrNull(row.model)
@@ -63,10 +63,10 @@ export function isWellFormedUseCaseConfigs(map: Record<string, unknown>): boolea
 
 /**
  * A row for every use case, keeping a key or model only when it is a string
- * that is not blank, and dropping use cases the app does not know. Hydration
- * replaces the whole map, and SettingsAI reads every use case's row.
+ * that is not blank, and dropping use cases the app does not know. SettingsAI
+ * reads every use case's row.
  */
-export function normalizeUseCaseConfigs(map: Record<string, unknown>): Record<AIUseCase, UseCaseConfig> {
+function normalizeUseCaseConfigs(map: Record<string, unknown>): Record<AIUseCase, UseCaseConfig> {
   const configs = defaultConfigs()
   for (const useCase of ALL_USE_CASES) {
     const row = map[useCase]
@@ -82,6 +82,22 @@ export function hasKeyOrModel(configs: Record<AIUseCase, UseCaseConfig>): boolea
 /** The value persist writes for this store, for code that stores a configuration without the store. */
 export function serializeAIConfig(useCaseConfigs: Record<AIUseCase, UseCaseConfig>): string {
   return JSON.stringify({ state: { useCaseConfigs }, version: AI_CONFIG_VERSION })
+}
+
+/**
+ * The map in a value persist wrote for this store, with a row for every use
+ * case, and whether it was in the shape this store writes. Null when the value
+ * holds no map.
+ */
+export function readStoredAIConfig(value: string): { configs: Record<AIUseCase, UseCaseConfig>; wellFormed: boolean } | null {
+  let map: unknown
+  try {
+    map = (JSON.parse(value) as { state?: { useCaseConfigs?: unknown } } | null)?.state?.useCaseConfigs
+  } catch {
+    return null
+  }
+  if (!isPlainObject(map)) return null
+  return { configs: normalizeUseCaseConfigs(map), wellFormed: isWellFormedUseCaseConfigs(map) }
 }
 
 // Looks up the page owner's key on every call, so a page with no owner reads
@@ -162,6 +178,12 @@ export const useAIStore = create<AIStore>()(
       storage: createJSONStorage(() => accountStorage),
       // Loaded once, when the page records its owner (preparePageOwner): before that there is no key.
       skipHydration: true,
+      // Persist replaces the whole state with what this returns, so it keeps the actions. A stored map may lack a row
+      // for a use case added since it was written.
+      merge: (persisted, current) => {
+        const map = isPlainObject(persisted) ? persisted.useCaseConfigs : undefined
+        return isPlainObject(map) ? { ...current, useCaseConfigs: normalizeUseCaseConfigs(map) } : current
+      },
     },
   ),
 )

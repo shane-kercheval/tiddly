@@ -9,9 +9,7 @@ import {
   AI_CONFIG_STORAGE_NAME,
   defaultConfigs,
   hasKeyOrModel,
-  isPlainObject,
-  isWellFormedUseCaseConfigs,
-  normalizeUseCaseConfigs,
+  readStoredAIConfig,
   serializeAIConfig,
 } from '../stores/aiStore'
 import {
@@ -24,22 +22,16 @@ import {
 
 /** What to store under the account's key for an unowned AI configuration, or null to store nothing. */
 function aiConfigToStore(unowned: string, accountHasConfig: boolean): string | null {
-  let map: unknown
-  try {
-    map = (JSON.parse(unowned) as { state?: { useCaseConfigs?: unknown } } | null)?.state?.useCaseConfigs
-  } catch {
-    return null
-  }
-  if (!isPlainObject(map)) return null
-  const normalized = normalizeUseCaseConfigs(map)
-  if (!hasKeyOrModel(normalized)) {
+  const stored = readStoredAIConfig(unowned)
+  if (stored === null) return null
+  if (!hasKeyOrModel(stored.configs)) {
     // What the old code writes when a key is cleared, and when any account is
     // deleted; a cleared key must not stay stored for the account.
-    return isWellFormedUseCaseConfigs(map) ? serializeAIConfig(defaultConfigs()) : null
+    return stored.wellFormed ? serializeAIConfig(defaultConfigs()) : null
   }
   // The stored value carries no time, so a configuration the account already
   // has is kept over one that may be older.
-  return accountHasConfig ? null : serializeAIConfig(normalized)
+  return accountHasConfig ? null : serializeAIConfig(stored.configs)
 }
 
 function readableSavedAt(value: string | null): number | null {
