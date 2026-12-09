@@ -3,13 +3,14 @@
  *
  * Provides:
  * - navigateBack(): Navigate to the previous list (uses returnTo state or falls back to /app/content)
- * - createReturnState(): Create location state with current URL for use when navigating to detail pages
+ * - createReturnState(extra?): Create location state with the current URL and any extra fields, stamped with
+ *   the page owner, for use when navigating to detail pages
  *
  * Usage:
  * ```tsx
  * // In a list page, when navigating to a detail page:
  * const { createReturnState } = useReturnNavigation()
- * navigate(`/app/notes/${note.id}`, { state: createReturnState() })
+ * navigate(`/app/notes/${note.id}`, { state: createReturnState({ selectedContentIndex }) })
  *
  * // In a detail page, when navigating back:
  * const { navigateBack } = useReturnNavigation()
@@ -29,8 +30,8 @@ interface UseReturnNavigationResult {
   navigateBack: () => void
   /** The returnTo URL from location state, if present */
   returnTo: string | undefined
-  /** Create state object with current URL for passing to detail page navigation */
-  createReturnState: () => ReturnNavigationState
+  /** Create state with the current URL and the extra fields, stamped so the detail page can read it */
+  createReturnState: (extra?: Record<string, unknown>) => ReturnNavigationState & { pageOwner: string | null }
 }
 
 export function useReturnNavigation(): UseReturnNavigationResult {
@@ -53,9 +54,11 @@ export function useReturnNavigation(): UseReturnNavigationResult {
     }
   }, [navigate, returnTo, locationState])
 
-  const createReturnState = useCallback((): ReturnNavigationState => ({
-    returnTo: location.pathname + location.search,
-  }), [location.pathname, location.search])
+  const createReturnState = useCallback(
+    (extra?: Record<string, unknown>): ReturnNavigationState & { pageOwner: string | null } =>
+      withPageOwner({ returnTo: location.pathname + location.search, ...extra }),
+    [location.pathname, location.search],
+  )
 
   return { navigateBack, returnTo, createReturnState }
 }

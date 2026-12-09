@@ -83,13 +83,14 @@ describe('useReturnNavigation', () => {
   })
 
   describe('createReturnState', () => {
-    it('returns state with current pathname and search', () => {
+    it('returns state with current pathname and search, stamped with the page owner', () => {
       mockLocation.pathname = '/app/content'
       mockLocation.search = '?q=hello'
       const { result } = renderHook(() => useReturnNavigation())
 
       expect(result.current.createReturnState()).toEqual({
         returnTo: '/app/content?q=hello',
+        pageOwner: 'userA',
       })
     })
 
@@ -100,6 +101,33 @@ describe('useReturnNavigation', () => {
 
       expect(result.current.createReturnState()).toEqual({
         returnTo: '/app/content',
+        pageOwner: 'userA',
+      })
+    })
+
+    it('adds the extra state inside the stamp', () => {
+      mockLocation.pathname = '/app/content'
+      const { result } = renderHook(() => useReturnNavigation())
+
+      expect(result.current.createReturnState({ selectedContentIndex: 2 })).toEqual({
+        returnTo: '/app/content',
+        selectedContentIndex: 2,
+        pageOwner: 'userA',
+      })
+    })
+
+    it('returns state the detail page reads back without wrapping', () => {
+      mockLocation.pathname = '/app/content'
+      mockLocation.search = '?q=hello'
+      const list = renderHook(() => useReturnNavigation())
+      const state = list.result.current.createReturnState({ selectedContentIndex: 2 })
+
+      mockLocation = { pathname: '/app/notes/1', search: '', state }
+      const detail = renderHook(() => useReturnNavigation())
+      act(() => detail.result.current.navigateBack())
+
+      expect(mockNavigate).toHaveBeenCalledWith('/app/content?q=hello', {
+        state: { selectedContentIndex: 2, pageOwner: 'userA' },
       })
     })
   })
