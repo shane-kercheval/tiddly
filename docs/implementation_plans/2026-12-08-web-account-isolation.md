@@ -5,7 +5,7 @@
 **Status**: Milestones 1 and 2, and the fixes from Milestone 2's code review, are built and pushed. Their browser scenarios ran in Chrome 158 on 2026-12-09, signed in with Clerk sign-in tokens instead of passwords: 14 of the 16 passed, Milestone 1's scenario 8 failed, and Milestone 1's scenario 3 did not run, because signing up needs an email verification code. Scenario 8 fails because a page that comes back from Chrome's back/forward cache first shows itself as it was left, for 25 to 70 ms, before the cover replaces it. After an account change, that frame shows the previous account's page. The cover is applied at `pagehide`, when a hidden page no longer paints, so the frame Chrome restores is from before the cover. How to fix it is open. The Safari run of scenario 8 (decision 14) has not happened.
 **Date**: 2026-12-08
 **Scope**: `frontend/` and the docs that describe it. No backend, CLI, Chrome extension, or MCP server change.
-**Branch**: the remote branch `web-account-isolation`, based on `origin/delete-account-page` at `cd8b31b`. The local branch in the working checkout has a different name, so every push is `git push origin HEAD:refs/heads/web-account-isolation`. The pull request opens after the Delete account page's pull request (`delete-account-page`) has merged to `main`.
+**Branch**: the remote branch `web-account-isolation`, based on `main`. The local branch in the working checkout has a different name, so every push is `git push origin HEAD:refs/heads/web-account-isolation`. The pull request targets `main`.
 
 ## The problem and the fix
 
@@ -27,7 +27,7 @@ The fix gives the web app an account boundary in each of the three places:
 
 ## Before you start
 
-**The base.** This checkout holds the plan's commits and a merge of `cd8b31b`, with one uncommitted file, `frontend/src/components/SessionExpiredDialog.test.tsx`. `cd8b31b` was the head of `origin/delete-account-page` when this checkout merged it on the evening of 2026-12-08. That branch is still moving: it gained another commit within the hour. Another checkout of this repository, on the `delete-account-page` branch, belongs to other agents: you may read it and must never write in it. Your brief gives its path.
+**The base.** Milestone 1 started from the base described here, and the steps below are done. The Delete account page's branch, `delete-account-page`, merged to `main` as `f9593ac` (pull request 182), and `main` is merged into this branch, so the base is now `main`. At the start, this checkout held the plan's commits and a merge of `cd8b31b`, with one uncommitted file, `frontend/src/components/SessionExpiredDialog.test.tsx`. `cd8b31b` was the head of `origin/delete-account-page` when this checkout merged it on the evening of 2026-12-08, and that branch gained another commit within the hour. Another checkout of this repository, on the `delete-account-page` branch, belongs to other agents: you may read it and must never write in it. Your brief gives its path.
 
 Do this first:
 
