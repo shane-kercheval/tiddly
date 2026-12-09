@@ -2,7 +2,7 @@
 
 > **How to read this plan.** Agents wrote and reviewed this plan. A person approved the direction and the decisions raised to them, not each detail. The agents settled the rest. Treat the details as working assumptions: challenge one when you find new evidence, as described under working assumptions, and don't treat it as settled because it is written here.
 
-**Status**: Draft that has been through four review rounds. No code is written.
+**Status**: Reviewed and approved to build. No code is written.
 **Date**: 2026-12-08
 **Scope**: `frontend/` and the docs that describe it. No backend, CLI, Chrome extension, or MCP server change.
 **Branch**: the remote branch `web-account-isolation`, based on `origin/delete-account-page` at `5f4d8fc`. The local branch in the working checkout has a different name, so every push is `git push origin HEAD:refs/heads/web-account-isolation`. The pull request opens after the Delete account page's pull request (`delete-account-page`) has merged to `main`.
@@ -27,7 +27,7 @@ The fix gives the web app an account boundary in each of the three places:
 
 ## Before you start
 
-**The base.** This checkout is at `5f4d8fc`, which was the head of `origin/delete-account-page` on 2026-12-08, with one uncommitted file, `frontend/src/components/SessionExpiredDialog.test.tsx`. That branch can still move. Another checkout of this repository, on the `delete-account-page` branch, belongs to other agents: you may read it and must never write in it. Your brief gives its path.
+**The base.** This checkout is at the plan's commits, which sit on `5f4d8fc`, with one uncommitted file, `frontend/src/components/SessionExpiredDialog.test.tsx`. `5f4d8fc` was the head of `origin/delete-account-page` when this plan was written on 2026-12-08. That branch has moved since: later the same day its head was `cd8b31b`, one commit that changes `AuthProvider.tsx`, `DeleteAccountPage.tsx`, `accountDeletionAttempt.ts`, and three test files, and that already removes the message to a newly active account (Milestone 1, step 9). Steps 1 and 3 below therefore apply. Another checkout of this repository, on the `delete-account-page` branch, belongs to other agents: you may read it and must never write in it. Your brief gives its path.
 
 Do this first:
 
@@ -56,16 +56,7 @@ Do this first:
 
 ## Open decisions
 
-Each has an assumed answer that the plan is written to. If the answer differs, the named steps change.
-
-| # | Decision | Owner | Needed by | Assumed answer | What changes otherwise |
-|---|---|---|---|---|---|
-| 1 | The exact wording of the "Your session expired" dialog and of the three neutral screens. Proposals are in Milestone 1, step 8. | Shane | Before Milestone 1's dialog step is committed | The proposed wording | Text and its tests only. |
-| 2 | Whether to drop the message the Delete account page shows a new account. Today, when another account becomes active during a deletion, the page stays open and tells the new account what happened to the old one, for example "`alice@example.com` was deleted. You are now signed in as `bob@example.com`." Under this plan the page closes when the other account arrives, so the app cannot show the message. Milestone 1, step 9 names the code and the test assertions that produce it. | Shane | Before Milestone 2 is committed | Drop it: remove that code and those assertions. Nothing is removed until Shane confirms. | If the message is kept, the closing page carries it into the new account's page. Milestone 1, step 9 says what that adds. |
-| 3 | Whether Settings and the docs say that a stored AI key stays in the browser after sign-out. The proposed sentence is in Milestone 2, step 7. | Shane | Before Milestone 2's copy step is committed | The sentence is added, and is not committed until the wording is approved | Skip the copy edits. Nothing else changes. |
-| 4 | Whether this fix gets an entry in `frontend/src/content/data/changelog.json`. | Shane | Before the pull request opens | No entry | One JSON entry. |
-| 5 | What Log out does when an editor has unsaved changes. Today, by reading the code, Log out does not ask and the person cannot stay: `logout()` starts Clerk's sign-out at once, Clerk ends the session before it navigates, and `ProtectedRoute` then replaces the editor with its spinner and redirects to `/` (item 8 under "What the code does today"). The stored draft holds the text as of the last autosave, which can be 2 seconds old. Whether the "You have unsaved changes" dialog appears for a moment during this was not run in a browser. | Shane | Before Milestone 1's sign-out step is committed | Log out signs out at once, and each editor with unsaved changes writes its draft first (Milestone 1, step 7). The draft prompt offers the full text after that account signs in again. | Ask before signing out: Log out shows a confirmation when an editor has unsaved changes, and the page closes only after the person confirms. That adds a way for `logout()` to find out that an editor has unsaved changes, the confirmation, and their tests. |
-| 6 | What Back does after a sign-out. Today a sign-out stays in the same document, and `logout()` sets an in-memory flag, `deliberateLogout`, that lasts until the next sign-in or until the tab loads a new document. While it is set, Back to an app URL shows the plain landing page: `ProtectedRoute` replaces that history entry with `/` where it would otherwise redirect to `/?returnTo=<that URL>`, and `LandingPage` does not open the sign-in prompt and replaces an entry that carries a `returnTo` with `/`. A reload or a typed URL loses the flag today and gets the sign-in prompt. Under this plan a sign-out loads a new document, so the flag never reaches the page that Back shows. | Shane | Before Milestone 1's sign-out step is committed | Nothing carries the flag over. After a sign-out, Back to an app URL shows what any signed-out visitor to that URL sees: the landing page with the sign-in prompt open and that URL as the destination. Whoever signs in lands on that URL. No item of another account loads: its page shows "does not exist". | Keep today's result: `logout()` also writes the flag to `sessionStorage`, a new page applies it only when the browser reports the load as `back_forward`, and the next sign-in and the recording of a page owner remove it. That adds the stored flag, the navigation-type check, three tests, and a browser scenario. It works only when the browser loads the page fresh. When the browser restores a page it had set aside before the sign-out, that page reloads (Milestone 1, step 6), the browser reports `reload`, and the person gets the sign-in prompt, so Back would behave in two ways. Closing that gap needs a second marker written before the reload and a test that spans two documents. |
+None are open. Shane answered all six on 2026-12-08, and his answers are items 5 to 10 under "Decided".
 
 ## Decided
 
@@ -77,6 +68,12 @@ Who decided each item is marked. Items decided by Shane or the orchestrator are 
 2. **Drafts and AI keys that are already stored in browsers, with no recorded owner, go to whichever account is signed in when the updated app first loads.** Reason: for a browser that one account uses, which is nearly every browser, that account is the correct owner, and nobody has to enter an AI key again. For a shared browser, it gives that account nothing it cannot already see today. The builder's investigation recommended not reading those entries at all. The decision stands, and the investigation's technical points are built in as constraints (Milestone 2, step 4).
 3. **The "Your session expired" dialog names the account whose session ended and says that signing in with a different account closes the page without saving.** No message is shown after the page reloads. Reason: the person reads the line in time to sign in as the right account.
 4. **The work is planned as two milestones, each reviewed separately, before any code is written.**
+5. **The "Your session expired" dialog and the three neutral screens use the wording in Milestone 1, step 8.** The dialog's last sentence is "If you sign in with a different account, this page closes and the pending save is not sent." The version that ended "this page closes without saving" was not chosen.
+6. **The Delete account page's message to a newly active account is dropped.** When another account becomes active during a deletion, the page closes and nothing about the deletion is shown to that account. Milestone 1, step 9 lists the code and the assertions that produce the message, and Milestone 2, step 6 removes them. Carrying the message into the new account's page was not chosen.
+7. **Settings and the docs say that a stored AI key stays in the browser after sign-out.** The sentence in Milestone 2, step 7 is approved as worded and goes into `SettingsAI.tsx` and `frontend/src/content/prose/ai-features.md`.
+8. **This fix gets no entry in `frontend/src/content/data/changelog.json`.**
+9. **Log out signs out at once, and each editor with unsaved changes writes its draft first.** Log out does not ask for confirmation when an editor has unsaved changes.
+10. **Nothing carries a deliberate sign-out into the next page.** After a sign-out, Back to an app URL shows what any signed-out visitor to that URL sees, which is the landing page with the sign-in prompt open. Storing the `deliberateLogout` flag so that Back shows the plain landing page, as it does today, was not chosen.
 
 **Orchestrator:**
 
@@ -105,7 +102,7 @@ Who decided each item is marked. Items decided by Shane or the orchestrator are 
 - **P2. The gate is in the request interceptor, and both interceptors are added once, when `services/api.tsx` loads.** `setupAuthInterceptor` keeps its name and its arguments and becomes the provider's registration of how to get a token (Milestone 1, step 2). The response handler gains only what that step lists. The existing `_senderUserId` and `deletingUserId` logic is not touched.
 - **P3. Sign-out loads a new document at once.** It does not wait for the next sign-in. Reasons and the alternative are in Milestone 1, step 4.
 - **P4. Closing or reloading a page leaves `history.state` as it is.** React Router keeps its position in the tab's history in that object, next to the app's payload, and a page that cleared the object made React Router report a Back as six steps forward (Milestone 1, step 6). The orchestrator allowed two ways to keep the position: remove only the app's payload, or leave the whole object. Leaving it needs no code, and the owner stamp (P6) already keeps another account from reading the payload. It also keeps `returnTo` and a create page's pre-filled fields for the owner when a set-aside page reloads.
-- **P5. Nothing carries a deliberate sign-out into the next page.** The in-memory `deliberateLogout` flag stays as it is and ends with the document. After a sign-out, Back to an app URL shows what any signed-out visitor to that URL sees, and no item of another account loads for whoever signs in there. This is the default of open decision 6, which has the alternative and its cost.
+- **P5. Nothing carries a deliberate sign-out into the next page.** The in-memory `deliberateLogout` flag stays as it is and ends with the document. After a sign-out, Back to an app URL shows what any signed-out visitor to that URL sees, and no item of another account loads for whoever signs in there. Shane decided this (his decision 10), so it is not overridable like the other items in this list.
 - **P6. Navigation state is stamped with the page owner and read through one hook.** Milestone 1, step 5.
 - **P7. Only drafts and the AI configuration are account data.** Layout preferences stay shared between accounts, and so does the reading-mode memory (orchestrator decision 18). Milestone 2, step 1 has the full table and the reason.
 - **P8. Unowned entries are moved, not copied, and an old key is emptied only after its entry is stored under the claimant.** Milestone 2, step 4.
@@ -290,7 +287,7 @@ Update the comment at the top of `AuthSeamProviderProd`, which says the expiry p
 
 **4. End the page at sign-out.**
 
-`logout()` does nothing on a closed page. On an open page it closes the page first, with the reason "signed out", so the gate refuses requests at once, each editor with unsaved changes writes its draft (step 7), and the neutral screen replaces the app. It does not ask about unsaved changes, which is open decision 5. It then does what it does today: clear the query cache, reject held requests, set `deliberateLogout`, and call `clerk.signOut({ redirectUrl: window.location.origin })`. It keeps `signOut`'s promise in the page state. The exit of step 3 waits for that promise to settle, either way, before it calls `replaceLocation('/')`. Sign-out therefore leaves only after both the unmount and `signOut` have finished, whichever comes last.
+`logout()` does nothing on a closed page. On an open page it closes the page first, with the reason "signed out", so the gate refuses requests at once, each editor with unsaved changes writes its draft (step 7), and the neutral screen replaces the app. It does not ask about unsaved changes (Shane's decision 9). It then does what it does today: clear the query cache, reject held requests, set `deliberateLogout`, and call `clerk.signOut({ redirectUrl: window.location.origin })`. It keeps `signOut`'s promise in the page state. The exit of step 3 waits for that promise to settle, either way, before it calls `replaceLocation('/')`. Sign-out therefore leaves only after both the unmount and `signOut` have finished, whichever comes last.
 
 If `signOut` failed, the new page loads still signed in as A and the landing page sends A back into the app, which shows the person that sign-out did not happen.
 
@@ -300,7 +297,7 @@ Why the load happens at sign-out and not at the next sign-in (P3): A's stores le
 
 `logout()` keeps setting the in-memory `deliberateLogout` flag, and `ProtectedRoute` and `LandingPage` keep reading it. Neither file changes for it. The flag still keeps `ProtectedRoute` from treating a deliberate sign-out as an expired session, which the closed page now prevents as well.
 
-The flag's other effect today ends with this step (P5). Today a sign-out stays in the same document, so the flag is still set when the person presses Back, and Back to an app URL shows the plain landing page (item 8 under "What the code does today"). A sign-out now loads a new document, where the flag is false. Back to an app URL after a sign-out therefore shows what any signed-out visitor to that URL sees: the landing page with the sign-in prompt open and that URL as the destination. Whoever signs in lands on that URL. No item of another account loads: its page shows "does not exist". Add nothing that carries the flag across the load. Open decision 6 has the alternative and its cost.
+The flag's other effect today ends with this step (P5). Today a sign-out stays in the same document, so the flag is still set when the person presses Back, and Back to an app URL shows the plain landing page (item 8 under "What the code does today"). A sign-out now loads a new document, where the flag is false. Back to an app URL after a sign-out therefore shows what any signed-out visitor to that URL sees: the landing page with the sign-in prompt open and that URL as the destination. Whoever signs in lands on that URL. No item of another account loads: its page shows "does not exist". Add nothing that carries the flag across the load (Shane's decision 10).
 
 **5. Stamp navigation state with the page owner.**
 
@@ -354,14 +351,12 @@ Three things are not confirmed and are checked in the browser run: whether Chrom
 
 **8. Make the dialog name the account.**
 
-The heading stays exactly "Your session expired". Three tests in `SessionExpiredDialog.test.tsx` find the dialog by that exact text, and two of them are among the three uncommitted tests. Replace the paragraph under it. Proposed wording, for open decision 1:
+The heading stays exactly "Your session expired". Three tests in `SessionExpiredDialog.test.tsx` find the dialog by that exact text, and two of them are among the three uncommitted tests. Replace the paragraph under it with this wording (Shane's decision 5):
 
-- With the owner's email: "Sign back in as **ada@example.com** to continue. Your work is saved as a draft, and any pending save will finish automatically. If you sign in with a different account, this page closes without saving."
-- With no email: "Sign back in with the same account to continue. Your work is saved as a draft, and any pending save will finish automatically. If you sign in with a different account, this page closes without saving."
+- With the owner's email: "Sign back in as **ada@example.com** to continue. Your work is saved as a draft, and any pending save will finish automatically. If you sign in with a different account, this page closes and the pending save is not sent."
+- With no email: "Sign back in with the same account to continue. Your work is saved as a draft, and any pending save will finish automatically. If you sign in with a different account, this page closes and the pending save is not sent."
 
-A second option for the last sentence, in case "saved as a draft" next to "without saving" reads as a contradiction: "If you sign in with a different account, this page closes and the pending save is not sent."
-
-Proposed neutral screens, each normally on screen for under a second:
+The neutral screens, each normally on screen for under a second:
 
 | Reason the page closed | Text | Link or control |
 |---|---|---|
@@ -382,13 +377,11 @@ In this milestone, change the deletion files in one way only: `runAccountDeleted
 - "Not you? Sign out" calls `logout()` and follows step 4.
 - A's deletion is confirmed on a page that sign-out has already closed: the teardown does nothing, and the page goes to `/` as it would have.
 
-**The message to the new account (open decision 2).** With the page closing, nothing in the app can reach the code that tells a new account what happened to the old one. The assumed answer is to remove it, in Milestone 2 with the other deletion changes, and only after Shane has confirmed. Until then leave all of it in place. Its tests keep passing, because they render the page without the boundary. What would be removed:
+**The message to the new account.** With the page closing, nothing in the app can reach the code that tells a new account what happened to the old one, and Shane decided to drop that message (his decision 6). Remove it in Milestone 2, step 6, with the other deletion changes, and leave all of it in place in this milestone. Its tests keep passing, because they render the page without the boundary. What is removed:
 
 - In `DeleteAccountPage.tsx`, the `taken-over` branch that builds `announcement`, which produces "`<email>` was deleted.", "`<email>` was not deleted by this attempt.", and "Deletion of `<email>` could not be confirmed.", each followed by "You are now signed in as `<email>`." or "This tab switched accounts during deletion."
 - In `accountDeletionAttempt.ts`, the `taken-over` variant of `AttemptStatus` with its `targetEmail`, the `targetEmail` option, and the `publish({ ...outcome, targetEmail }, activeId)` call, which becomes `publish(null)`. The `taken-over` kind of `DeletionOutcome` stays, because it decides between `finishDeletion` and `cancelDeletion`.
 - In `DeleteAccountPage.test.tsx`, no test is removed. Five tests assert the message's text: `replaces A's recovery message with B's form and a notice when B signs in`, `removes the takeover notice when the tab switches again`, `keeps B's form and draft if Clerk is configured to allow overlapping sessions`, `does not retry Clerk deletion if another account is active after reverification`, and `keeps B signed in and does not bypass unload if A's delete succeeds after the switch`. In each, replace the assertion on the message with an assertion that nothing about A's deletion is shown to B, rename the first two to say that, and keep every other assertion: B's form, the draft that survives, the hold that is released, and the rest.
-
-If Shane wants the message kept, the closing page has to carry it into B's new page. Before the exit, it writes A's email and the attempt's result so far to `sessionStorage`, and the new page shows the message once and removes the entry. That adds a stored entry holding A's email, a message that can only say "could not be confirmed" when the attempt has not settled by the time the page is replaced, and tests for both. Exempting the Delete account route from page closing is not offered: a page owned by A would render under B, and the gate would refuse every request B made from it.
 
 **10. Dev mode.**
 
@@ -623,11 +616,11 @@ Call it from three places:
 - **The attempt.** In `runDeletionAttempt`, call it for the target when the attempt settles with evidence that the target is deleted, before the `tookOver()` check that returns "taken-over". The attempt stops listening for evidence once another account has taken over, so it can act only on evidence it has received by then.
 - **The API client.** In the 401 handler, when the error code is `account_deleted` and the request's sender is known, call it for the sender before the checks that compare the sender with the active account. Do this on a closed page and on a page with no registration too, before the rejection of Milestone 1, step 2. In those two cases it is the only thing the handler does: the page does not reopen, nothing is published to the page, and the original error is rejected unchanged. The sender is always the page owner, because the gate sends nothing else.
 
-If Shane has confirmed open decision 2, make the changes to the message code and its assertions that Milestone 1, step 9 lists, in this step.
+Make the changes to the message code and its assertions that Milestone 1, step 9 lists, in this step (Shane's decision 6).
 
 **7. Update the copy and the docs.**
 
-- Proposed sentence for open decision 3, after the existing sentence about local storage in `SettingsAI.tsx` and in `frontend/src/content/prose/ai-features.md`: "It stays in this browser after you sign out, and only your account can use it here. Remove it before you leave a shared computer." Commit it only after the wording is approved.
+- Add this sentence after the existing sentence about local storage in `SettingsAI.tsx` and in `frontend/src/content/prose/ai-features.md` (Shane's decision 7): "It stays in this browser after you sign out, and only your account can use it here. Remove it before you leave a shared computer."
 - `docs/architecture.md`, section 16: account data in `localStorage` goes through the account storage module and never under a bare key, a new persisted store has to be classified as account data or browser preference, the reading-mode memory is shared between accounts on purpose, and the marker key must never be removed.
 - `AGENTS.md`: one line under the frontend architecture notes for the same rules and Milestone 1's rule about navigation state, because it is the file agents read first.
 - `.env.example` and `README.md` each say that an empty `VITE_CLERK_PUBLISHABLE_KEY` puts the frontend in dev mode: the comment above the variable in `.env.example`, and the variable's line in `README.md`'s list of key settings. Add one line at each place: drafts and AI keys stored in a browser before this change carry over to dev mode only when `VITE_DEV_MODE=true` is set.
