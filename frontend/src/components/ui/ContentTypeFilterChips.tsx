@@ -16,6 +16,8 @@ interface ContentTypeFilterChipsProps {
   availableTypes?: ContentType[]
   /** Callback when selection changes */
   onChange: (type: ContentType) => void
+  /** Disables every chip, for a view whose selection cannot be stored */
+  disabled?: boolean
 }
 
 interface ChipConfig {
@@ -42,6 +44,7 @@ export function ContentTypeFilterChips({
   selectedTypes,
   availableTypes,
   onChange,
+  disabled = false,
 }: ContentTypeFilterChipsProps): ReactNode {
   const resolvedTypes = (availableTypes && availableTypes.length > 0)
     ? availableTypes
@@ -65,7 +68,7 @@ export function ContentTypeFilterChips({
               label={label}
               icon={icon}
               selected={isSelected}
-              disabled={isOnlySelected}
+              disabled={disabled || isOnlySelected}
               onClick={() => onChange(type)}
             />
           )

@@ -188,7 +188,8 @@ export function AllContent(): ReactNode {
     return currentFilter ? resolveFilterContentTypes(currentFilter) : ALL_CONTENT_TYPES
   }, [currentFilterId, currentFilter])
   // A filter's stored choices are read, written, and reset only when the filter is in this account's
-  // list: a filter ID from another account's URL must neither show nor change them.
+  // list, and their controls are disabled otherwise: a filter ID from another account's URL must
+  // neither show nor change them.
   const hasFilterChoices = currentFilterId === undefined || currentFilter !== undefined
   const contentTypeFilterKey = !hasFilterChoices ? null
     : currentFilterId !== undefined ? `filter:${currentFilterId}` : currentView
@@ -1104,6 +1105,7 @@ export function AllContent(): ReactNode {
           sortValue={`${sortBy}-${sortOrder}`}
           onSortChange={handleSortChange}
           availableSortOptions={availableSortOptions}
+          sortDisabled={!hasFilterChoices}
           leftSlot={
             showQuickAdd ? (
               <QuickAddMenu
@@ -1124,6 +1126,7 @@ export function AllContent(): ReactNode {
             selectedTypes={selectedContentTypes}
             availableTypes={availableContentTypes}
             onChange={handleContentTypeToggle}
+            disabled={!hasFilterChoices}
           />
         )}
         <SelectedTagsDisplay
