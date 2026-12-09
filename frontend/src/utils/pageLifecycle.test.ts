@@ -140,7 +140,7 @@ describe('the exit from a closed page', () => {
     useSessionExpiryStore.setState(useSessionExpiryStore.getInitialState(), true)
   })
 
-  it('after an account change, rejects held requests and loads /app/content once, leaving history.state', async () => {
+  it('after an account change, rejects parked requests and loads /app/content once, leaving history.state', async () => {
     window.history.replaceState({ usr: { note: { title: "A's note" } }, key: 'k', idx: 2 }, '')
     const state = window.history.state as unknown
     const first = park('first 401')
@@ -208,7 +208,7 @@ describe('the exit from a closed page', () => {
     expect(replaceLocation).toHaveBeenCalledTimes(2)
   })
 
-  it('on a set-aside page, rejects held requests and does not navigate', async () => {
+  it('on a set-aside page, rejects parked requests and does not navigate', async () => {
     const held = park('401')
     setPageOwnerForTests('userA')
     closePage('set-aside')

@@ -120,7 +120,7 @@ const CLERK_APPEARANCE = {
  * that.
  *
  * When the same account signs back in after its session expired, the query
- * cache and held requests stay, and the held requests are sent. A different
+ * cache and parked requests stay, and the parked requests are sent. A different
  * account and a deliberate logout both close the page (PageOwnerBoundary).
  */
 function AuthSeamProviderProd({ children }: AuthProviderProps): ReactNode {

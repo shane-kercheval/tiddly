@@ -210,7 +210,7 @@ describe('account boundary', () => {
   })
 
   describe('the same account and a different account', () => {
-    it('keeps the editor and sends the held save once as A when A signs back in', async () => {
+    it('keeps the editor and sends the parked save once as A when A signs back in', async () => {
       const { adapter, attempts } = recordingAdapter((attempt) => {
         if (attempt === 1) signInAs(null)
         return attempt === 1
@@ -523,7 +523,7 @@ describe('account boundary', () => {
       { refreshed: 'userB', active: 'userA' },
       { refreshed: 'userA', active: 'userB' },
     ])(
-      'sends and holds nothing when AuthProvider mounts again during the 401 refresh (refresh $refreshed, active $active)',
+      'sends and parks nothing when AuthProvider mounts again during the 401 refresh (refresh $refreshed, active $active)',
       async ({ refreshed, active }) => {
         const refresh = deferredToken()
         clerk.state.refresh = refresh.promise
@@ -610,7 +610,7 @@ describe('account boundary', () => {
       return <div>Workspace</div>
     }
 
-    it('after an account change, rejects held requests and loads /app/content once, after the page unmounts', async () => {
+    it('after an account change, rejects parked requests and loads /app/content once, after the page unmounts', async () => {
       window.history.replaceState({ usr: { note: { title: "A's note" } }, key: 'k', idx: 1 }, '')
       const state = window.history.state as unknown
       const log: string[] = []

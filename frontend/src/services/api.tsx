@@ -244,7 +244,7 @@ api.interceptors.response.use(
         }
       }
 
-      // A closed page or a replaced registration holds nothing: no one would send it.
+      // A closed page or a replaced registration parks nothing: no one would send it.
       if (isPageClosed() || registration !== current) return Promise.reject(error)
 
       // Session expired: park the request for automatic retry after in-place

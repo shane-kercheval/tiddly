@@ -846,7 +846,7 @@ describe('setupAuthInterceptor', () => {
     })
 
     it.each([undefined, 'account_deleted'])(
-      'rejects a 401 (error code %s) on a closed page without a refresh, a hold, or a teardown',
+      'rejects a 401 (error code %s) on a closed page without a refresh, parking, or a teardown',
       async (errorCode) => {
         setPageOwnerForTests('userA')
         const getToken = vi.fn(async () => fakeJwt('userA'))
@@ -865,7 +865,7 @@ describe('setupAuthInterceptor', () => {
       },
     )
 
-    it('sends nothing and holds nothing when the page closes during the 401 refresh', async () => {
+    it('sends nothing and parks nothing when the page closes during the 401 refresh', async () => {
       setPageOwnerForTests('userA')
       const refresh = deferred<string | null>()
       const getToken = vi.fn((options?: { skipCache?: boolean }) =>
@@ -1010,7 +1010,7 @@ describe('setupAuthInterceptor', () => {
     )
 
     it.each(['returns no token', 'throws'])(
-      'holds nothing when an old refresh %s after a new registration exists',
+      'parks nothing when an old refresh %s after a new registration exists',
       async (outcome) => {
         vi.spyOn(console, 'error').mockImplementation(() => {})
         setPageOwnerForTests('userA')
@@ -1054,7 +1054,7 @@ describe('setupAuthInterceptor', () => {
 
       expect(newGetToken).toHaveBeenCalledOnce()
       newRefresh.resolve(null)
-      mockParkRequest.mockRejectedValue(new Error('held'))
+      mockParkRequest.mockRejectedValue(new Error('parked'))
       await Promise.allSettled([first, second])
     })
 
@@ -1177,7 +1177,7 @@ describe('setupAuthInterceptor', () => {
       { label: 'a 401 with another error code', error: deletedResponse('userA', 'token_expired') },
     ])("removes no account's entries for $label", async ({ error }) => {
       setupAuthInterceptor(vi.fn(async () => null), mockOnAccountDeleted, mockGetActiveUserId)
-      mockParkRequest.mockRejectedValue(new Error('held'))
+      mockParkRequest.mockRejectedValue(new Error('parked'))
 
       await expect(getErrorHandler()?.(error)).rejects.toBeDefined()
 
