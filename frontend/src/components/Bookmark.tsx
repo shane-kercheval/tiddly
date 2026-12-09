@@ -820,12 +820,14 @@ export function Bookmark({
     try {
       await onSave(updates)
       setOriginal({ ...current, tags: tagsToSubmit })
+      // Now, not at the clean render: a page that closes before it would store the saved text as a draft.
+      clearDraft()
       setConflictState(null)
     } catch {
       // Show feedback so user knows save failed
       toast.error('Failed to save - please try again')
     }
-  }, [buildUpdates, current, onSave])
+  }, [buildUpdates, current, onSave, clearDraft])
 
   const handleConflictDoNothing = useCallback((): void => {
     setConflictState(null)

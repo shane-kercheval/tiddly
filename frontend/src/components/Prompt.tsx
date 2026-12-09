@@ -888,6 +888,8 @@ export function Prompt({
         archivedAt: current.archivedAt,
         archivePreset: current.archivePreset,
       })
+      // Now, not at the clean render: a page that closes before it would store the saved text as a draft.
+      clearDraft()
       setConflictState(null)
     } catch (err) {
       // Handle field-specific errors (e.g., NAME_CONFLICT)
@@ -898,7 +900,7 @@ export function Prompt({
       }
       toast.error('Failed to save - please try again')
     }
-  }, [buildUpdates, current, onSave])
+  }, [buildUpdates, current, onSave, clearDraft])
 
   const handleConflictDoNothing = useCallback((): void => {
     setConflictState(null)

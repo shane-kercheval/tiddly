@@ -856,6 +856,36 @@ createContentComponentTests({
       expect(secondCall).toHaveProperty('name', 'my-new-prompt')
     })
 
+    it('stores no draft when the page closes after Save My Version resolves and before the form renders clean', async () => {
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+      let resolveSave!: () => void
+      const saved = new Promise<void>((resolve) => { resolveSave = resolve })
+      mockOnSave.mockRejectedValueOnce(create409Error()).mockReturnValueOnce(saved)
+
+      renderWithRouter(
+        <Prompt prompt={mockPrompt} tagSuggestions={mockTagSuggestions} onSave={mockOnSave} onClose={mockOnClose} />
+      )
+      await user.clear(screen.getByDisplayValue('test-prompt'))
+      await user.type(screen.getByPlaceholderText('prompt-name'), 'my-new-prompt')
+      await user.click(screen.getByText('Save'))
+      await user.click(await screen.findByRole('button', { name: 'Save My Version' }))
+      await user.click(screen.getByRole('button', { name: 'Confirm Overwrite?' }))
+      await waitFor(() => expect(mockOnSave).toHaveBeenCalledTimes(2))
+
+      // Registered after the editor's await, so it runs after the save handler resumes and before React renders.
+      let storedAtClose: string | null | undefined
+      const closedAfterSave = saved.then(() => {
+        closePage('signed-out')
+        storedAtClose = localStorage.getItem('tiddly:draft:prompt:prompt-1')
+      })
+      await act(async () => {
+        resolveSave()
+        await closedAfterSave
+      })
+
+      expect(storedAtClose).toBeNull()
+    })
+
     it('should close ConflictDialog without action when Do Nothing is clicked', async () => {
       const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
       mockOnSave.mockRejectedValue(create409Error())
