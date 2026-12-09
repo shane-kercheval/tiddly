@@ -261,7 +261,7 @@ function UseCaseRow({ useCase, modelsData }: UseCaseRowProps): ReactNode {
 
           {/* Info text — below key input */}
           <p className="text-xs text-gray-400">
-            Your API key is stored only in this browser's local storage. It is forwarded through our backend to the LLM provider on each request, but is never persisted, logged, or stored on our servers.
+            Your API key is stored only in this browser's local storage. It stays in this browser after you sign out, and only your account can use it here. Remove it before you leave a shared computer. It is forwarded through our backend to the LLM provider on each request, but is never persisted, logged, or stored on our servers.
           </p>
         </div>
       )}

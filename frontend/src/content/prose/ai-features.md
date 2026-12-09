@@ -43,7 +43,7 @@ For prompt templates, AI can generate argument names and descriptions based on t
 
 AI features work out of the box on the Pro plan with no configuration needed. For more control, you can provide your own API keys and choose specific models per use case.
 
-- **Bring Your Own Key (BYOK)** — provide your own API key from Google, OpenAI, or Anthropic. Your key is stored only in your browser's local storage and is never saved on our servers.
+- **Bring Your Own Key (BYOK)** — provide your own API key from Google, OpenAI, or Anthropic. Your key is stored only in your browser's local storage and is never saved on our servers. It stays in this browser after you sign out, and only your account can use it here. Remove it before you leave a shared computer.
 - **Model selection** — choose from a curated list of models when using your own key. Each use case can use a different model and provider.
 - **Rate limits** — AI calls have separate rate limits from regular API calls. BYOK users get higher limits. See [pricing](/pricing) for details.
 

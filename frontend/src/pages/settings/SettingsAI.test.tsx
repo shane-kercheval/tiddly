@@ -221,6 +221,16 @@ describe('SettingsAI', () => {
       expect(screen.getByText(/stored only in this browser's local storage/)).toBeInTheDocument()
     })
 
+    it('says the key stays in this browser after sign-out and only this account can use it here', async () => {
+      const user = renderPage()
+      await expandSuggestions(user)
+      expect(screen.getByText(/stored only in this browser's local storage/)).toHaveTextContent(
+        "Your API key is stored only in this browser's local storage. "
+        + 'It stays in this browser after you sign out, and only your account can use it here. '
+        + 'Remove it before you leave a shared computer.',
+      )
+    })
+
     it('collapses on second click', async () => {
       const user = renderPage()
       await expandSuggestions(user)
