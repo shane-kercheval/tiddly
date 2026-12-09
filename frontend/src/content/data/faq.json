@@ -4,7 +4,7 @@
     "items": [
       {
         "question": "How do I delete my account?",
-        "answer": "In Settings, open **Account** and choose **Delete account**, or open the [Delete account page](/app/delete-account) directly. Deletion is permanent. It removes your sign-in and your bookmarks, notes, and prompt templates, including archived items and items in Trash. It also removes your tags, saved filters, collections, version history, and links between items. Personal access tokens and public share links stop working."
+        "answer": "In Settings, open **Account** and choose **Delete account**, or open the [Delete account page](/app/delete-account) directly. Your account is deleted immediately and cannot be restored. Remaining data is removed within 30 days. Deleting your account removes your sign-in, bookmarks, notes, and prompt templates, including archived items and items in Trash. It also removes your tags, saved filters, collections, version history, and links between items. Personal access tokens and public share links stop working. Connected AI apps and the `tiddly` CLI lose access to your account."
       }
     ]
   },

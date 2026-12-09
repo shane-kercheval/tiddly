@@ -1,4 +1,4 @@
-// Keep editors mounted and park requests during session expiry. Track the deletion hold and confirmation across sign-out.
+// Park requests during session expiry and track deletion confirmation. ProtectedRoute reads the deletion hold to keep the page mounted through sign-out.
 import { create } from 'zustand'
 
 interface PendingRequest {

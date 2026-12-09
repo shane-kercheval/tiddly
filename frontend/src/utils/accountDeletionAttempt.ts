@@ -1,5 +1,4 @@
 import { isClerkAPIResponseError, isReverificationCancelledError } from '@clerk/clerk-react/errors'
-import { isValidBrowserOnline } from '@clerk/shared/browser'
 import { create } from 'zustand'
 import { useSessionExpiryStore } from '../stores/sessionExpiryStore'
 import { runAccountDeletedTeardown, type AccountDeletionClerk } from './accountDeletedTeardown'
@@ -211,9 +210,8 @@ export async function runDeletionAttempt({
         if (typeof result.value === 'object' && result.value !== null && 'clerk_error' in result.value) {
           return { kind: 'failed', message: 'Could not verify your identity. Please try again.' }
         }
-        // Clerk can resolve a failed fetch when it cannot confirm the browser is online.
-        acceptClerkState = isValidBrowserOnline()
-        if (!acceptClerkState && canShowFeedback()) publish({ kind: 'unconfirmed' })
+        // Clerk can resolve a failed request without updating the account or session list.
+        acceptClerkState = true
         observe()
         await waitForEvidence(evidenceOrTakeover)
       }
