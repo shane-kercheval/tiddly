@@ -51,16 +51,15 @@ class User(Base, UUIDv7Mixin, TimestampMixin):
 
     # passive_deletes=True on every collection: account deletion
     # (services/user_service.delete_user_by_external_auth_id) must not scale
-    # with account size — the DB's ON DELETE CASCADE FKs do the work instead
-    # of the ORM loading rows, and NO collection here is actually bounded
-    # (filters/groups have no quota either — review-round finding). The one
-    # cascade the DB cannot do in a single user-delete statement is the
-    # filter chain (filter_group_tags.tag_id is ondelete=RESTRICT and trips
-    # per internal cascade statement — see models/tag.py), so the deletion
-    # service bulk-deletes content_filters FIRST as its own set-based
-    # statement (its cascades stop at the association rows), then deletes the
-    # user. Two constant statements; the statement-count test in
-    # tests/services/test_user_deletion.py guards this in both dimensions.
+    # with account size; the DB's ON DELETE CASCADE FKs do the work instead
+    # of the ORM loading rows. Two tables are bulk-deleted set-based before
+    # the user delete: content_filters (filter_group_tags.tag_id is
+    # ondelete=RESTRICT and trips per internal cascade statement; see
+    # models/tag.py) and ai_usage (user_id has no FK so a late hourly flush
+    # cannot fail the cron). That makes three DELETE statements, and the
+    # total statement count does not depend on how much data the account
+    # has; the statement-count test in tests/services/test_user_deletion.py
+    # guards content, filter-graph, and ai_usage scaling.
     bookmarks: Mapped[list["Bookmark"]] = relationship(
         back_populates="user",
         cascade="all, delete-orphan",
