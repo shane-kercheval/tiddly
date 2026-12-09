@@ -63,7 +63,7 @@ type GetAccessTokenFn = (options?: { skipCache?: boolean }) => Promise<string | 
 
 interface AuthRegistration {
   getAccessToken: GetAccessTokenFn
-  onAccountDeleted: (senderUserId: string | null) => void | Promise<void>
+  onAccountDeleted: (senderUserId: string | null) => void
   getActiveUserId: () => string | null
   /** Shared by concurrent 401s of this registration only, so an old refresh cannot clear a new one. */
   refreshPromise: Promise<string | null> | null
@@ -172,7 +172,7 @@ api.interceptors.response.use(
         return Promise.reject(error)
       }
       if (errorCode === 'account_deleted') {
-        // A late response must not sign out a different or unverifiable active account.
+        // Cleanup clears shared browser data, so a stale response must not affect another signed-in account.
         const active = current.getActiveUserId()
         if (active !== null && sender !== active) {
           return Promise.reject(error)
@@ -181,7 +181,7 @@ api.interceptors.response.use(
           // Latch before invoking teardown so concurrent 401s cannot both start it.
           current.handledSubjects.add(sender)
           try {
-            await current.onAccountDeleted(sender)
+            current.onAccountDeleted(sender)
           } catch (err) {
             current.handledSubjects.delete(sender)
             console.warn(
@@ -313,7 +313,7 @@ api.interceptors.response.use(
  */
 export function setupAuthInterceptor(
   getAccessToken: GetAccessTokenFn,
-  onAccountDeleted: (senderUserId: string | null) => void | Promise<void>,
+  onAccountDeleted: (senderUserId: string | null) => void,
   getActiveUserId: () => string | null,
 ): () => void {
   const entry: AuthRegistration = {

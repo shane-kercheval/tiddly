@@ -94,9 +94,9 @@ const clerk = {
   },
 }
 
-function switchIdentity(user: UserResource | null): void {
+function switchIdentity(user: UserResource | null, signedInUsers = user ? [user] : []): void {
   clerk.user = user
-  if (clerk.client) clerk.client.signedInSessions = user ? [{ user }] : []
+  if (clerk.client) clerk.client.signedInSessions = signedInUsers.map((signedInUser) => ({ user: signedInUser }))
   renderedUser = user
   for (const listener of identityListeners) listener({ user })
 }
@@ -478,6 +478,25 @@ describe('DeleteAccountPage', () => {
     expect(useSessionExpiryStore.getState()).toMatchObject({ deletionPending: true, deletingUserId: 'userA' })
   })
 
+  it('does not confirm a resolved deletion if local sign-out clears the user but Clerk still lists the session', async () => {
+    vi.useFakeTimers()
+    vi.mocked(accountA.delete).mockResolvedValueOnce(undefined)
+    localStorage.setItem(draftKey, 'draft')
+    const { rerender } = render(memoryTree())
+    confirmWith()
+    await act(async () => {})
+
+    await act(async () => {
+      switchIdentity(null, [accountA])
+      rerender(memoryTree())
+      await vi.advanceTimersByTimeAsync(2000)
+    })
+
+    expect(screen.getByRole('heading', { name: 'Deletion could not be confirmed' })).toBeInTheDocument()
+    expect(replaceLocation).not.toHaveBeenCalled()
+    expect(localStorage.getItem(draftKey)).toBe('draft')
+  })
+
   it('waits for Clerk to drop A after the deletion response resolves', async () => {
     const { rerender } = render(memoryTree())
     vi.mocked(accountA.delete).mockResolvedValueOnce(undefined)
@@ -516,8 +535,6 @@ describe('DeleteAccountPage', () => {
       })
       expect(screen.getByRole('heading', { name: 'Deletion could not be confirmed' })).toBeInTheDocument()
       expect(screen.getByText(/A sign-in prompt only means this browser is signed out/)).toBeInTheDocument()
-      expect(screen.queryByText('If the same account opens after you reload, deletion did not complete.'))
-        .not.toBeInTheDocument()
       expect(screen.getByTestId('path')).toHaveTextContent('/app/delete-account')
       expect(localStorage.getItem(draftKey)).toBe('draft')
       expect(clearQueryCache).not.toHaveBeenCalled()
@@ -570,7 +587,7 @@ describe('DeleteAccountPage', () => {
   })
 
   it.each(['offline', 'zero RTT', 'zero downlink', 'webdriver', 'bot agent'])(
-    'does not mistake an ambiguous delete resolution for success (%s)',
+    'confirms deletion when Clerk drops the account despite the browser signal (%s)',
     async (condition) => {
       vi.useFakeTimers()
       let resolve!: () => void
@@ -593,12 +610,11 @@ describe('DeleteAccountPage', () => {
         rerender(memoryTree())
       })
 
-      expect(screen.getByRole('heading', { name: 'Deletion could not be confirmed' })).toBeInTheDocument()
-      expect(screen.getByTestId('path')).toHaveTextContent('/app/delete-account')
-      expect(localStorage.getItem(draftKey)).toBe('draft')
-      expect(clearQueryCache).not.toHaveBeenCalled()
+      expect(replaceLocation).toHaveBeenCalledExactlyOnceWith('/account-deleted')
+      expect(screen.queryByRole('heading', { name: 'Deletion could not be confirmed' })).not.toBeInTheDocument()
+      expect(localStorage.getItem(draftKey)).toBeNull()
+      expect(clearQueryCache).toHaveBeenCalledOnce()
       expect(signOut).not.toHaveBeenCalled()
-      await act(async () => { await vi.advanceTimersByTimeAsync(2000) })
     },
   )
 

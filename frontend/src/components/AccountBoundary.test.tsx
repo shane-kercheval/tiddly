@@ -657,6 +657,25 @@ describe('account boundary', () => {
       expect(getPageSnapshot().closedReason).toBe('account-changed')
       expect(screen.getByTestId('location')).toHaveTextContent('/app/content')
     })
+
+    it('ignores Clerk navigation from an app page on a closed page', () => {
+      const originalUrl = window.location.pathname + window.location.search + window.location.hash
+      try {
+        // The test above runs at jsdom's default URL, `/`, where routerPush takes its landing-page branch.
+        window.history.replaceState(null, '', '/app/content')
+        const tree = (): ReactNode => appTree(<div>Workspace</div>, '/app/content')
+        const { rerender } = render(tree())
+        signInAs('userB')
+        rerender(tree())
+
+        act(() => clerk.router.push?.('/app/settings/general'))
+
+        expect(getPageSnapshot().closedReason).toBe('account-changed')
+        expect(screen.getByTestId('location')).toHaveTextContent('/app/content')
+      } finally {
+        window.history.replaceState(null, '', originalUrl)
+      }
+    })
   })
 
   describe('drafts when the page closes', () => {

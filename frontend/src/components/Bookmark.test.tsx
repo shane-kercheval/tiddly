@@ -235,7 +235,7 @@ createContentComponentTests({
     })
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     try {
-      await runAccountDeletedTeardown({ targetUserId: 'userA', clerk })
+      runAccountDeletedTeardown({ targetUserId: 'userA', clerk })
       expect(replaceLocation).toHaveBeenCalledExactlyOnceWith('/account-deleted')
       expect(duringReplacement).toHaveBeenCalledExactlyOnceWith(true)
       if (outcome === 'takeover') {

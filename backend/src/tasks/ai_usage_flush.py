@@ -14,26 +14,54 @@ from datetime import UTC, datetime
 from decimal import Decimal
 from uuid import UUID
 
-from sqlalchemy import text
+from sqlalchemy import any_, bindparam, select, text
+from sqlalchemy.dialects.postgresql import ARRAY, UUID as PG_UUID
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.redis import RedisClient
+from models.user import User
 
 logger = logging.getLogger(__name__)
+
+
+async def _fetch_existing_user_ids(db: AsyncSession, user_ids: set[UUID]) -> set[UUID]:
+    """Return the subset of user_ids that currently exist in users."""
+    if not user_ids:
+        return set()
+    # Single PostgreSQL uuid[] parameter avoids asyncpg's 32,767 bind-parameter limit.
+    result = await db.execute(
+        select(User.id).where(
+            User.id == any_(
+                bindparam(
+                    "user_ids",
+                    list(user_ids),
+                    type_=ARRAY(PG_UUID(as_uuid=True)),
+                ),
+            ),
+        ),
+    )
+    return set(result.scalars().all())
 
 
 async def flush_ai_usage(db: AsyncSession, redis: RedisClient) -> dict:
     """
     Flush completed hourly AI usage buckets from Redis to Postgres.
 
-    Returns summary dict with keys_processed and total_cost_flushed.
+    Skips buckets whose user_id has no row in users (deleted accounts or
+    rolled-back user creation), deleting their Redis keys without writing
+    ai_usage rows. Returns summary dict with keys_processed,
+    keys_skipped_missing_user, and total_cost_flushed.
     """
     current_hour = datetime.now(UTC).strftime("%Y-%m-%dT%H")
 
     keys = await redis.scan_keys("ai_stats:*")
     if not keys:
         logger.info("ai_usage_flush: no keys found")
-        return {"keys_processed": 0, "total_cost_flushed": 0.0}
+        return {
+            "keys_processed": 0,
+            "keys_skipped_missing_user": 0,
+            "total_cost_flushed": 0.0,
+        }
 
     # Filter to past hours only — never process the current hour
     past_keys = []
@@ -44,16 +72,44 @@ async def flush_ai_usage(db: AsyncSession, redis: RedisClient) -> dict:
 
     if not past_keys:
         logger.info("ai_usage_flush: no completed hourly buckets to flush")
-        return {"keys_processed": 0, "total_cost_flushed": 0.0}
+        return {
+            "keys_processed": 0,
+            "keys_skipped_missing_user": 0,
+            "total_cost_flushed": 0.0,
+        }
 
-    keys_processed = 0
-    total_cost_flushed = 0.0
-    keys_to_delete = []
-
+    parsed_keys: list[tuple[str, dict]] = []
     for key in past_keys:
         parsed = _parse_key(key)
         if parsed is None:
-            logger.warning("ai_usage_flush: skipping malformed key", extra={"key": key})
+            logger.warning(
+                "ai_usage_flush: skipping malformed key key=%s",
+                key,
+                extra={"key": key},
+            )
+            continue
+        parsed_keys.append((key, parsed))
+
+    existing_user_ids = await _fetch_existing_user_ids(
+        db,
+        {parsed["user_id"] for _, parsed in parsed_keys},
+    )
+
+    keys_processed = 0
+    keys_skipped_missing_user = 0
+    total_cost_flushed = 0.0
+    keys_to_delete: list[str] = []
+
+    for key, parsed in parsed_keys:
+        if parsed["user_id"] not in existing_user_ids:
+            # Format fields in the message itself; basicConfig does not print extra={}.
+            logger.info(
+                "ai_usage_flush: skipping bucket for missing user user_id=%s key=%s",
+                parsed["user_id"],
+                key,
+            )
+            keys_to_delete.append(key)
+            keys_skipped_missing_user += 1
             continue
 
         data = await redis.hgetall(key)
@@ -83,15 +139,23 @@ async def flush_ai_usage(db: AsyncSession, redis: RedisClient) -> dict:
     # Commit all upserts before deleting Redis keys
     await db.commit()
 
-    # Delete processed keys — safe because we only process past hours
+    # Delete processed and skipped keys — safe because we only process past hours
     if keys_to_delete:
         await redis.delete(*keys_to_delete)
 
     summary = {
         "keys_processed": keys_processed,
+        "keys_skipped_missing_user": keys_skipped_missing_user,
         "total_cost_flushed": round(total_cost_flushed, 6),
     }
-    logger.info("ai_usage_flush: complete", extra=summary)
+    logger.info(
+        "ai_usage_flush: complete keys_processed=%d keys_skipped_missing_user=%d "
+        "total_cost_flushed=%.6f",
+        summary["keys_processed"],
+        summary["keys_skipped_missing_user"],
+        summary["total_cost_flushed"],
+        extra=summary,
+    )
     return summary
 
 
@@ -211,7 +275,11 @@ async def run_flush(db: AsyncSession | None = None) -> dict:
     if db is not None:
         if redis is None or not redis.is_connected:
             logger.warning("ai_usage_flush: Redis unavailable, skipping")
-            return {"keys_processed": 0, "total_cost_flushed": 0.0}
+            return {
+                "keys_processed": 0,
+                "keys_skipped_missing_user": 0,
+                "total_cost_flushed": 0.0,
+            }
         return await flush_ai_usage(db, redis)
 
     # Standalone cron path: initialize Redis + DB

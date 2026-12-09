@@ -665,10 +665,9 @@ describe('setupAuthInterceptor', () => {
 
     it('retries a later response for the same identity if the first teardown throws', async () => {
       mockGetActiveUserId.mockReturnValue('userA')
-      // First invocation throws (e.g. navigate fails); it must NOT latch the
-      // identity off permanently — a later response for the same id retries.
+      // A teardown failure must leave later responses for this account eligible to retry it.
       mockOnAccountDeleted.mockImplementationOnce(() => {
-        throw new Error('nav boom')
+        throw new Error('teardown failed')
       })
       setupAuthInterceptor(vi.fn(), mockOnAccountDeleted, mockGetActiveUserId)
       const errorHandler = getErrorHandler()

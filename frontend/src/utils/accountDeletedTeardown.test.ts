@@ -31,9 +31,8 @@ describe('runAccountDeletedTeardown and the page state', () => {
   it('clears nothing and does not navigate on a closed page', () => {
     closePage('signed-out')
 
-    const tornDown = runAccountDeletedTeardown({ targetUserId: 'userA', clerk: clerkAs('userA') })
+    runAccountDeletedTeardown({ targetUserId: 'userA', clerk: clerkAs('userA') })
 
-    expect(tornDown).toBe(false)
     expect(replaceLocation).not.toHaveBeenCalled()
     expect(queryClient.getQueryData(['notes'])).toEqual(['A note of userA'])
     expect(localStorage.getItem(DRAFT)).not.toBeNull()
@@ -42,9 +41,8 @@ describe('runAccountDeletedTeardown and the page state', () => {
   })
 
   it('clears and goes to the confirmation page on an open page', () => {
-    const tornDown = runAccountDeletedTeardown({ targetUserId: 'userA', clerk: clerkAs('userA') })
+    runAccountDeletedTeardown({ targetUserId: 'userA', clerk: clerkAs('userA') })
 
-    expect(tornDown).toBe(true)
     expect(replaceLocation).toHaveBeenCalledExactlyOnceWith(ACCOUNT_DELETED_PATH)
     expect(queryClient.getQueryData(['notes'])).toBeUndefined()
     expect(localStorage.getItem(DRAFT)).toBeNull()

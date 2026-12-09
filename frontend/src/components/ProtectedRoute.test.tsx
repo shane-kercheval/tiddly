@@ -104,9 +104,8 @@ describe('ProtectedRoute', () => {
   })
 
   it('stays mounted and raises the expiry dialog when the session dies mid-use', () => {
-    // The plan M3 step-7 contract: becoming signed-out must never navigate —
-    // caught live in the rehearsal when a revoked session bounced the user
-    // (and their unsaved editor) to the landing page.
+    // Becoming signed-out must never navigate: a redirect here would unmount
+    // the page and discard the user's unsaved editor content.
     const { rerender } = render(
       <MemoryRouter initialEntries={['/app']}>
         <AppTree />

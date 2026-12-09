@@ -5,14 +5,16 @@ These tests verify the cleanup logic handles all edge cases correctly
 since this is critical code that deletes production user data.
 """
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from uuid import UUID, uuid4
 
 import pytest
-from sqlalchemy import func, select, text
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy import event, func, select, text
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from core.request_context import AuthType
 from core.tier_limits import TIER_LIMITS, Tier
+from models.ai_usage import AiUsage
 from models.bookmark import Bookmark
 from models.content_history import ActionType, ContentHistory, EntityType
 from models.note import Note
@@ -26,6 +28,7 @@ from tasks.cleanup import (
     CleanupStats,
     cleanup_expired_history,
     cleanup_expired_tombstones,
+    cleanup_orphaned_ai_usage,
     cleanup_orphaned_history,
     cleanup_soft_deleted_items,
     run_cleanup,
@@ -1787,6 +1790,7 @@ class TestCleanupStatsDataclass:
             expired_deleted=5,
             orphaned_deleted=3,
             tombstones_deleted=1,
+            orphaned_ai_usage_deleted=4,
             soft_deleted_by_type={"notes": 1, "bookmarks": 1},
             expired_by_tier={"free": 5},
             orphaned_by_entity_type={"note": 2, "bookmark": 1},
@@ -1799,6 +1803,7 @@ class TestCleanupStatsDataclass:
             "expired_deleted": 5,
             "orphaned_deleted": 3,
             "tombstones_deleted": 1,
+            "orphaned_ai_usage_deleted": 4,
         }
         # Detailed breakdowns not in summary
         assert "soft_deleted_by_type" not in result
@@ -1812,6 +1817,8 @@ class TestCleanupStatsDataclass:
         assert stats.soft_deleted_expired == 0
         assert stats.expired_deleted == 0
         assert stats.orphaned_deleted == 0
+        assert stats.tombstones_deleted == 0
+        assert stats.orphaned_ai_usage_deleted == 0
         assert stats.soft_deleted_by_type == {}
         assert stats.expired_by_tier == {}
         assert stats.orphaned_by_entity_type == {}
@@ -1874,3 +1881,141 @@ class TestCleanupExpiredTombstones:
         stats = await run_cleanup(db=db_session)
 
         assert stats.tombstones_deleted >= 1
+
+
+class TestCleanupOrphanedAiUsage:
+    """Tests for sweeping ai_usage rows whose user_id has no users row."""
+
+    async def test__run_cleanup__sweeps_orphaned_ai_usage_and_keeps_live_user(
+        self,
+        db_session: AsyncSession,
+    ) -> None:
+        """run_cleanup removes orphaned ai_usage rows and leaves live users' rows intact."""
+        live_user = User(
+            external_auth_id=f"test-ai-usage-live-{uuid4()}",
+            email=f"ai-usage-live-{uuid4()}@test.com",
+            tier=Tier.PRO.value,
+        )
+        db_session.add(live_user)
+        await db_session.flush()
+
+        orphan_user_id = uuid4()
+        bucket = datetime.now(UTC).replace(minute=0, second=0, microsecond=0) - timedelta(hours=1)
+        db_session.add_all([
+            AiUsage(
+                bucket_start=bucket,
+                user_id=orphan_user_id,
+                use_case="suggestions",
+                model="openai/gpt-6-luna",
+                key_source="platform",
+                request_count=4,
+                total_cost=Decimal("0.008"),
+            ),
+            AiUsage(
+                bucket_start=bucket,
+                user_id=live_user.id,
+                use_case="suggestions",
+                model="openai/gpt-6-luna",
+                key_source="platform",
+                request_count=2,
+                total_cost=Decimal("0.003"),
+            ),
+        ])
+        await db_session.commit()
+
+        stats = await run_cleanup(db=db_session)
+
+        orphan_rows = (await db_session.execute(
+            select(AiUsage).where(AiUsage.user_id == orphan_user_id),
+        )).scalars().all()
+        assert orphan_rows == []
+
+        live_rows = (await db_session.execute(
+            select(AiUsage).where(AiUsage.user_id == live_user.id),
+        )).scalars().all()
+        assert len(live_rows) == 1
+        assert stats.orphaned_ai_usage_deleted == 1
+
+    async def test__cleanup_orphaned_ai_usage__deletes_multiple_orphans_and_is_idempotent(
+        self,
+        db_session: AsyncSession,
+        async_engine: AsyncEngine,
+    ) -> None:
+        """Direct sweep removes orphans without RETURNING id, keeps live rows, and is idempotent."""
+        live_user = User(
+            external_auth_id=f"test-ai-usage-direct-{uuid4()}",
+            email=f"ai-usage-direct-{uuid4()}@test.com",
+            tier=Tier.PRO.value,
+        )
+        db_session.add(live_user)
+        await db_session.flush()
+
+        orphan_a = uuid4()
+        orphan_b = uuid4()
+        bucket = datetime.now(UTC).replace(minute=0, second=0, microsecond=0) - timedelta(hours=1)
+        db_session.add_all([
+            AiUsage(
+                bucket_start=bucket,
+                user_id=orphan_a,
+                use_case="suggestions",
+                model="openai/gpt-6-luna",
+                key_source="platform",
+                request_count=2,
+                total_cost=Decimal("0.002"),
+            ),
+            AiUsage(
+                bucket_start=bucket - timedelta(hours=1),
+                user_id=orphan_b,
+                use_case="suggestions",
+                model="openai/gpt-6-luna",
+                key_source="user",
+                request_count=1,
+                total_cost=None,
+            ),
+            AiUsage(
+                bucket_start=bucket,
+                user_id=live_user.id,
+                use_case="suggestions",
+                model="openai/gpt-6-luna",
+                key_source="platform",
+                request_count=3,
+                total_cost=Decimal("0.005"),
+            ),
+        ])
+        await db_session.commit()
+
+        executed_sql: list[str] = []
+
+        def record_sql(
+            conn: object,  # noqa: ARG001
+            cursor: object,  # noqa: ARG001
+            statement: str,
+            parameters: object,  # noqa: ARG001
+            context: object,  # noqa: ARG001
+            executemany: bool,  # noqa: ARG001
+        ) -> None:
+            executed_sql.append(statement)
+
+        event.listen(async_engine.sync_engine, "after_cursor_execute", record_sql)
+        try:
+            first = await cleanup_orphaned_ai_usage(db_session)
+        finally:
+            event.remove(async_engine.sync_engine, "after_cursor_execute", record_sql)
+
+        delete_statements = [s for s in executed_sql if s.lstrip().upper().startswith("DELETE")]
+        assert len(delete_statements) == 1
+        assert "RETURNING" not in delete_statements[0].upper(), delete_statements[0]
+        assert first.orphaned_ai_usage_deleted == 2
+
+        remaining_orphans = (await db_session.execute(
+            select(AiUsage).where(AiUsage.user_id.in_([orphan_a, orphan_b])),
+        )).scalars().all()
+        assert remaining_orphans == []
+
+        remaining_live = (await db_session.execute(
+            select(AiUsage).where(AiUsage.user_id == live_user.id),
+        )).scalars().all()
+        assert len(remaining_live) == 1
+
+        second = await cleanup_orphaned_ai_usage(db_session)
+        assert second.orphaned_ai_usage_deleted == 0

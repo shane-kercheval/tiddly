@@ -293,7 +293,7 @@ describe('AuthProvider', () => {
     })
 
     /** Render and return the onAccountDeleted callback the interceptor was wired with. */
-    async function getOnAccountDeleted(): Promise<(sender: string | null) => void | Promise<void>> {
+    async function getOnAccountDeleted(): Promise<(sender: string | null) => void> {
       render(
         <MemoryRouter>
           <AuthProvider><div /></AuthProvider>
@@ -313,7 +313,7 @@ describe('AuthProvider', () => {
       } as ReturnType<typeof useClerk>)
 
       const onAccountDeleted = await getOnAccountDeleted()
-      await onAccountDeleted('userA')
+      onAccountDeleted('userA')
       expect(useSessionExpiryStore.getState().deletionConfirmation).toBeNull()
       expect(useSessionExpiryStore.getState().deliberateLogout).toBe(false)
       expect(queryClient.clear).not.toHaveBeenCalled()
@@ -321,7 +321,7 @@ describe('AuthProvider', () => {
       expect(mockNavigate).not.toHaveBeenCalled()
       expect(mockSignOut).not.toHaveBeenCalled()
 
-      await onAccountDeleted('userB')
+      onAccountDeleted('userB')
       expect(queryClient.clear).toHaveBeenCalledTimes(1)
       expect(mockReplaceLocation).toHaveBeenCalledExactlyOnceWith('/account-deleted')
       expect(mockNavigate).not.toHaveBeenCalled()
@@ -334,7 +334,7 @@ describe('AuthProvider', () => {
       writeReadingMode('note-x', true)
 
       const onAccountDeleted = await getOnAccountDeleted()
-      await onAccountDeleted(null)
+      onAccountDeleted(null)
 
       expect(mockReplaceLocation).toHaveBeenCalledExactlyOnceWith('/account-deleted')
       expect(mockNavigate).not.toHaveBeenCalled()
@@ -351,7 +351,7 @@ describe('AuthProvider', () => {
       })
 
       const onAccountDeleted = await getOnAccountDeleted()
-      await onAccountDeleted(null)
+      onAccountDeleted(null)
 
       expect(mockReplaceLocation).toHaveBeenCalledExactlyOnceWith('/account-deleted')
       expect(mockNavigate).not.toHaveBeenCalled()
@@ -359,7 +359,7 @@ describe('AuthProvider', () => {
     it('preserves the confirmation but no longer bypasses unload when replacement throws', async () => {
       mockReplaceLocation.mockImplementationOnce(() => { throw new Error('Navigation blocked') })
       const onAccountDeleted = await getOnAccountDeleted()
-      await onAccountDeleted(null)
+      onAccountDeleted(null)
 
       expect(mockSignOut).not.toHaveBeenCalled()
       expect(mockReplaceLocation).toHaveBeenCalledExactlyOnceWith('/account-deleted')
@@ -378,7 +378,7 @@ describe('AuthProvider', () => {
       vi.mocked(queryClient.clear).mockImplementationOnce(() => { exposedClerk.user = accountB })
 
       const onAccountDeleted = await getOnAccountDeleted()
-      await onAccountDeleted('userA')
+      onAccountDeleted('userA')
 
       expect(mockReplaceLocation).not.toHaveBeenCalled()
       expect(mockSignOut).not.toHaveBeenCalled()
@@ -390,27 +390,58 @@ describe('AuthProvider', () => {
   it('router bridge treats same-location navigation as a no-op', () => {
     // The expiry dialog pins its post-re-auth redirect to the current URL so
     // nothing moves; an actual navigate() there would trip the
-    // unsaved-changes blocker (caught live in the M3 rehearsal).
-    renderWithProbe()
-    const props = clerkProviderProps.mock.calls.at(-1)?.[0] as {
-      routerPush: (to: string) => void
-      routerReplace: (to: string) => void
+    // unsaved-changes blocker.
+    const originalUrl = window.location.pathname + window.location.search + window.location.hash
+    try {
+      // An in-app page: a push from the landing page is a replace (next test).
+      window.history.replaceState(null, '', '/app/notes/123?tab=all')
+      renderWithProbe()
+      const props = clerkProviderProps.mock.calls.at(-1)?.[0] as {
+        routerPush: (to: string) => void
+        routerReplace: (to: string) => void
+      }
+      const here = window.location.pathname + window.location.search
+
+      props.routerPush(here)
+      props.routerReplace(here)
+      // Clerk sometimes passes absolute URLs — same-location must match those too.
+      props.routerPush(window.location.origin + here)
+      expect(mockNavigate).not.toHaveBeenCalled()
+
+      props.routerPush('/app/content')
+      expect(mockNavigate).toHaveBeenCalledWith('/app/content')
+      // Absolute URLs to a DIFFERENT location navigate path-relative.
+      props.routerPush(window.location.origin + '/app/other')
+      expect(mockNavigate).toHaveBeenCalledWith('/app/other')
+      props.routerReplace('/somewhere')
+      expect(mockNavigate).toHaveBeenCalledWith('/somewhere', { replace: true })
+    } finally {
+      window.history.replaceState(null, '', originalUrl)
     }
-    const here = window.location.pathname + window.location.search
+  })
 
-    props.routerPush(here)
-    props.routerReplace(here)
-    // Clerk sometimes passes absolute URLs — same-location must match those too.
-    props.routerPush(window.location.origin + here)
-    expect(mockNavigate).not.toHaveBeenCalled()
+  it('router bridge replaces the landing page instead of pushing when Clerk navigates away from it', () => {
+    // Clerk navigates to the sign-in redirect before it reports the session,
+    // so the landing page cannot replace itself first; a push here would leave
+    // /?returnTo=... behind the target and make Back return to the same page.
+    const originalUrl = window.location.pathname + window.location.search + window.location.hash
+    try {
+      window.history.replaceState(null, '', '/?returnTo=%2Fapp%2Fsettings%2Ftokens%3Fx%3D1%23y')
+      renderWithProbe()
+      const props = clerkProviderProps.mock.calls.at(-1)?.[0] as {
+        routerPush: (to: string) => void
+      }
 
-    props.routerPush('/app/content')
-    expect(mockNavigate).toHaveBeenCalledWith('/app/content')
-    // Absolute URLs to a DIFFERENT location navigate path-relative.
-    props.routerPush(window.location.origin + '/app/other')
-    expect(mockNavigate).toHaveBeenCalledWith('/app/other')
-    props.routerReplace('/somewhere')
-    expect(mockNavigate).toHaveBeenCalledWith('/somewhere', { replace: true })
+      props.routerPush('/app/settings/tokens?x=1#y')
+      expect(mockNavigate).toHaveBeenCalledWith('/app/settings/tokens?x=1#y', { replace: true })
+
+      mockNavigate.mockClear()
+      props.routerPush(window.location.origin + '/app/settings/tokens?x=1#y')
+      expect(mockNavigate).toHaveBeenCalledWith('/app/settings/tokens?x=1#y', { replace: true })
+      expect(mockNavigate).toHaveBeenCalledTimes(1)
+    } finally {
+      window.history.replaceState(null, '', originalUrl)
+    }
   })
 
   it('router bridge handles same-location matching with and without hashes', () => {
@@ -476,8 +507,8 @@ describe('AuthProvider', () => {
     })
 
     it('login() opens the sign-in modal with no redirect override', async () => {
-      // No forceRedirectUrl: Clerk's default post-login destination is `/`,
-      // where the landing page redirects signed-in users into the app.
+      // No redirect props: Clerk's modal returns to the page the user signed
+      // in from; on `/`, the landing page then redirects into the app.
       renderWithProbe()
       await userEvent.click(screen.getByRole('button', { name: 'default-login' }))
       expect(mockOpenSignIn).toHaveBeenCalledWith({})
@@ -485,8 +516,8 @@ describe('AuthProvider', () => {
     })
 
     it('logout() owns ALL teardown: query cache and Clerk sign-out', async () => {
-      // The session-expiry path must never do any of this (plan M3 step 7) —
-      // deliberate logout is the only place state is destroyed.
+      // The session-expiry path must never do any of this: deliberate logout
+      // is the only place state is destroyed.
       renderWithProbe()
       await userEvent.click(screen.getByRole('button', { name: 'seam-logout' }))
       expect(queryClient.clear).toHaveBeenCalledTimes(1)
