@@ -448,6 +448,8 @@ describe('account boundary', () => {
         'tiddly:u:userA:draft:note:new': UNOWNED_DRAFT,
         'tiddly:u:userA:ai-config': STORED_AI,
       })
+      expect(screen.getByText('AI key: fake-key-1')).toBeInTheDocument()
+      expect(seen.length).toBeGreaterThan(0)
       expect(seen.every((apiKey) => apiKey === 'fake-key-1')).toBe(true)
     })
 
@@ -463,6 +465,8 @@ describe('account boundary', () => {
 
       expect(snapshot()).toEqual(before)
       expect(getPageSnapshot().ownerId).toBeNull()
+      expect(screen.getByText('AI key: none')).toBeInTheDocument()
+      expect(seen.length).toBeGreaterThan(0)
       expect(seen.every((apiKey) => apiKey === null)).toBe(true)
     })
   })

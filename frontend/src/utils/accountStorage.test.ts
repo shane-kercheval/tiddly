@@ -97,6 +97,28 @@ describe('account storage', () => {
     expect(storedKeys()).toEqual([UNOWNED_AI_CONFIG_KEY, CLAIM_MARKER_KEY, 'tiddly:draft:note:new'].sort())
   })
 
+  it("removes the account's other entries when one of them cannot be removed", () => {
+    localStorage.setItem('tiddly:u:userA:draft:note:1', 'a1')
+    localStorage.setItem('tiddly:u:userA:draft:note:2', 'a2')
+    localStorage.setItem('tiddly:u:userA:ai-config', 'ai')
+    const original = Object.getOwnPropertyDescriptor(Storage.prototype, 'removeItem')!
+    const removeItem = original.value as (this: Storage, key: string) => void
+    Object.defineProperty(Storage.prototype, 'removeItem', {
+      configurable: true,
+      value(this: Storage, key: string): void {
+        if (key === 'tiddly:u:userA:draft:note:1') throw new Error('blocked')
+        removeItem.call(this, key)
+      },
+    })
+    try {
+      removeAccountEntries('userA')
+    } finally {
+      Object.defineProperty(Storage.prototype, 'removeItem', original)
+    }
+
+    expect(storedKeys()).toEqual(['tiddly:u:userA:draft:note:1'])
+  })
+
   it('never throws when storage does', () => {
     const original = Object.getOwnPropertyDescriptor(Storage.prototype, 'removeItem')!
     Object.defineProperty(Storage.prototype, 'removeItem', {
