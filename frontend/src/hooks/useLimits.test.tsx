@@ -1,6 +1,7 @@
 /**
  * useLimits returns the page owner's limits while the owner's session is
- * expired. Clerk reports no user then, and the editors unmount without limits.
+ * expired. Clerk reports no user then, and without limits Note, Prompt, and
+ * Bookmark replace their form with a spinner, which destroys the CodeMirror view.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { renderHook, waitFor } from '@testing-library/react'

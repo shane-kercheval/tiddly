@@ -95,8 +95,9 @@ export function useLimits(): {
   error: Error | null
 } {
   const { isAuthenticated } = useAuthStatus()
-  // Not useAuthStatus().userId: it is null while the session is expired, and a
-  // key that changes then leaves the editors with no limits, so they unmount.
+  // Not useAuthStatus().userId: it is null while the session is expired. A key
+  // built from it then returns no limits, and Note, Prompt, and Bookmark replace
+  // their form with a spinner, which destroys the CodeMirror view.
   const { userId: ownerId } = usePageOwner()
 
   const { data, isLoading, error } = useQuery({
