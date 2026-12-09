@@ -5,17 +5,17 @@
  * (staleTime: Infinity) since they rarely change. A page refresh
  * clears the cache and fetches fresh limits.
  *
- * The cache is scoped by user ID to prevent stale limits when switching
- * accounts without a full page reload.
+ * The cache is keyed by the page owner, the one account a loaded page serves
+ * (utils/pageSession), so the limits stay while the owner's session is expired.
  */
 import { useQuery } from '@tanstack/react-query'
 import { api } from '../services/api'
+import { usePageOwner } from '../utils/pageSession'
 import { useAuthStatus } from './useAuthStatus'
 import type { UserLimits } from '../types'
 
 /**
- * Query key factory for user limits.
- * Scoped by user ID to handle account switching.
+ * Query key factory for user limits, scoped by the page owner's user ID.
  */
 export const limitsKeys = {
   all: ['user-limits'] as const,
@@ -94,12 +94,16 @@ export function useLimits(): {
   isLoading: boolean
   error: Error | null
 } {
-  const { isAuthenticated, userId } = useAuthStatus()
+  const { isAuthenticated } = useAuthStatus()
+  // Not useAuthStatus().userId: it is null while the session is expired. A key
+  // built from it then returns no limits, and Note, Prompt, and Bookmark replace
+  // their form with a spinner, which destroys the CodeMirror view.
+  const { userId: ownerId } = usePageOwner()
 
   const { data, isLoading, error } = useQuery({
-    queryKey: limitsKeys.user(userId ?? 'anonymous'),
+    queryKey: limitsKeys.user(ownerId ?? 'anonymous'),
     queryFn: fetchLimits,
-    enabled: isAuthenticated && !!userId,
+    enabled: isAuthenticated && ownerId !== null,
     staleTime: Infinity, // Limits rarely change, cache until page refresh
     gcTime: Infinity, // Keep in cache indefinitely
   })
