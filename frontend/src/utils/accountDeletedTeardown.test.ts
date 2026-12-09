@@ -88,6 +88,20 @@ describe('runAccountDeletedTeardown and the page state', () => {
     window.dispatchEvent(new Event('pagehide'))
   })
 
+  it("leaves the page owner's AI key in memory and stored when the target is another account", () => {
+    localStorage.setItem(AI_A, STORED_AI)
+    localStorage.setItem(OTHER_DRAFT, '{"data":{"title":"Draft of userB"}}')
+    localStorage.setItem(AI_B, STORED_AI)
+
+    runAccountDeletedTeardown({ targetUserId: 'userB', clerk: { user: null, addListener: vi.fn(() => () => {}) } })
+
+    expect(useAIStore.getState().useCaseConfigs.suggestions.apiKey).toBe('key-of-userA')
+    expect(localStorage.getItem(AI_A)).toBe(STORED_AI)
+    expect(localStorage.getItem(OTHER_DRAFT)).toBeNull()
+    expect(localStorage.getItem(AI_B)).toBeNull()
+    window.dispatchEvent(new Event('pagehide'))
+  })
+
   it('removes the unowned drafts and AI configuration when the target is the claimant, and keeps the marker', () => {
     localStorage.setItem('tiddly:unowned-storage-claimed', 'userA')
     localStorage.setItem('tiddly:draft:note:n-1', '{"data":{},"savedAt":1}')

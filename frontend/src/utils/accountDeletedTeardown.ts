@@ -4,7 +4,7 @@ import { useSessionExpiryStore } from '../stores/sessionExpiryStore'
 import { removeAccountEntries } from './accountStorage'
 import { clearReadingModeCache } from './readingModeCache'
 import { ACCOUNT_DELETED_PATH } from './accountDeletionSignals'
-import { isPageClosed } from './pageSession'
+import { getPageOwnerId, isPageClosed } from './pageSession'
 import { replaceLocation } from './replaceLocation'
 
 export interface AccountDeletionClerk {
@@ -70,8 +70,9 @@ export function runAccountDeletedTeardown({
 
   safe('clear-queries', () => queryClient.clear())
   if (targetUserId !== null) {
-    // The reset first: it writes through the store's persistence, so a removal before it would be undone.
-    safe('clear-byok-keys', () => useAIStore.getState().clearAllKeys())
+    // The store holds the page owner's configuration and its reset writes under the owner's key, so it runs only for the
+    // owner's deletion, and before the removal, which it would otherwise undo.
+    if (getPageOwnerId() === targetUserId) safe('clear-byok-keys', () => useAIStore.getState().clearAllKeys())
     safe('remove-account-entries', () => removeAccountEntries(targetUserId))
   }
   // Shared between accounts, and removed whole on every deletion.
