@@ -1,6 +1,6 @@
 import { useEffect } from 'react'
 
-const BASE_TITLE = 'Tiddly'
+export const BASE_TITLE = 'Tiddly'
 
 /**
  * Sets the browser tab title. Resets to base title on unmount.

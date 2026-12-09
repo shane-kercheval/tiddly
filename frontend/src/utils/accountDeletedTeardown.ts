@@ -4,6 +4,7 @@ import { useSessionExpiryStore } from '../stores/sessionExpiryStore'
 import { clearAllDrafts } from './drafts'
 import { clearReadingModeCache } from './readingModeCache'
 import { ACCOUNT_DELETED_PATH } from './accountDeletionSignals'
+import { isPageClosed } from './pageSession'
 import { replaceLocation } from './replaceLocation'
 
 export interface AccountDeletionClerk {
@@ -35,8 +36,9 @@ export function runAccountDeletedTeardown({
   const isOtherAccount = (user: { id: string } | null | undefined): boolean =>
     user != null && user.id !== targetUserId
   let abandoned = false
+  // A closed page already has its destination, and /account-deleted would tell whoever lands there that their account was deleted.
   const canTearDown = (): boolean =>
-    !abandoned && !anotherAccountTookOver?.() && !isOtherAccount(clerk.user)
+    !abandoned && !isPageClosed() && !anotherAccountTookOver?.() && !isOtherAccount(clerk.user)
   if (!canTearDown()) return false
 
   const expiry = useSessionExpiryStore.getState()

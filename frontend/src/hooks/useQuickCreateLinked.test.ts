@@ -4,6 +4,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { renderHook, act } from '@testing-library/react'
 import { useQuickCreateLinked } from './useQuickCreateLinked'
+import { setPageOwnerForTests } from '../utils/pageSession'
 
 const mockNavigate = vi.fn()
 const mockLocation = { pathname: '/app/notes/note-123', search: '', state: null, hash: '', key: '' }
@@ -16,6 +17,7 @@ vi.mock('react-router-dom', () => ({
 describe('useQuickCreateLinked', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    setPageOwnerForTests('userA')
   })
 
   it('should return undefined when contentId is null', () => {
@@ -75,6 +77,7 @@ describe('useQuickCreateLinked', () => {
           archived: false,
           description: null,
         }],
+        pageOwner: 'userA',
       },
     })
   })

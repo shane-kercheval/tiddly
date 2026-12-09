@@ -7,6 +7,8 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { renderHook, act } from '@testing-library/react'
 import { useReturnNavigation } from './useReturnNavigation'
+import { withPageOwner } from './useOwnedLocationState'
+import { setPageOwnerForTests } from '../utils/pageSession'
 
 // Mock react-router-dom
 const mockNavigate = vi.fn()
@@ -25,11 +27,12 @@ describe('useReturnNavigation', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     mockLocation = { pathname: '/app/notes/1', search: '', state: null }
+    setPageOwnerForTests('userA')
   })
 
   describe('navigateBack', () => {
     it('navigates to returnTo URL when present', () => {
-      mockLocation.state = { returnTo: '/app/content?q=test' }
+      mockLocation.state = withPageOwner({ returnTo: '/app/content?q=test' })
       const { result } = renderHook(() => useReturnNavigation())
 
       act(() => result.current.navigateBack())
@@ -47,21 +50,30 @@ describe('useReturnNavigation', () => {
     })
 
     it('forwards extra state while stripping returnTo', () => {
-      mockLocation.state = {
+      mockLocation.state = withPageOwner({
         returnTo: '/app/content',
         selectedContentIndex: 3,
-      }
+      })
       const { result } = renderHook(() => useReturnNavigation())
 
       act(() => result.current.navigateBack())
 
       expect(mockNavigate).toHaveBeenCalledWith('/app/content', {
-        state: { selectedContentIndex: 3 },
+        state: { selectedContentIndex: 3, pageOwner: 'userA' },
       })
     })
 
+    it("ignores a returnTo that another account stamped", () => {
+      mockLocation.state = { returnTo: '/app/content?q=secret', selectedContentIndex: 3, pageOwner: 'userB' }
+      const { result } = renderHook(() => useReturnNavigation())
+
+      act(() => result.current.navigateBack())
+
+      expect(mockNavigate).toHaveBeenCalledWith('/app/content')
+    })
+
     it('passes no state when only returnTo is present', () => {
-      mockLocation.state = { returnTo: '/app/content' }
+      mockLocation.state = withPageOwner({ returnTo: '/app/content' })
       const { result } = renderHook(() => useReturnNavigation())
 
       act(() => result.current.navigateBack())

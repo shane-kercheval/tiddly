@@ -5,13 +5,14 @@
  * plus Note-specific tests for unique functionality.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { screen, waitFor, fireEvent } from '@testing-library/react'
+import { act, screen, waitFor, fireEvent } from '@testing-library/react'
 import { useRef } from 'react'
 import userEvent from '@testing-library/user-event'
 import axios from 'axios'
 import { renderWithRouter } from '../test-utils'
 import { runAccountDeletedTeardown } from '../utils/accountDeletedTeardown'
 import { replaceLocation } from '../utils/replaceLocation'
+import { closePage } from '../utils/pageSession'
 import { Note } from './Note'
 import { createContentComponentTests } from './__tests__/createContentComponentTests'
 import type { Note as NoteType, TagCount } from '../types'
@@ -155,6 +156,41 @@ describe('Note component - specific behaviors', () => {
 
   afterEach(() => {
     vi.useRealTimers()
+  })
+
+  it('does not ask before unload on a closed page, and still asks on an open one', async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+    renderWithRouter(
+      <Note
+        note={mockNote}
+        tagSuggestions={mockTagSuggestions}
+        onSave={mockOnSave}
+        onClose={mockOnClose}
+      />
+    )
+    await user.type(screen.getByTestId('content-editor'), 'edited')
+
+    const dispatchUnload = (): boolean => window.dispatchEvent(new Event('beforeunload', { cancelable: true }))
+    expect(dispatchUnload()).toBe(false)
+    act(() => closePage('signed-out'))
+    expect(dispatchUnload()).toBe(true)
+  })
+
+  it("keeps an edited note's draft when the same editor switches to New Note and the page then closes", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+    const props = { tagSuggestions: mockTagSuggestions, onSave: mockOnSave, onClose: mockOnClose }
+    const { rerender } = renderWithRouter(<Note note={mockNote} {...props} />)
+    await user.type(screen.getByPlaceholderText('Note title'), ' edited')
+    act(() => { vi.advanceTimersByTime(2100) })
+    const noteDraft = localStorage.getItem('tiddly:draft:note:note-1')
+    expect(JSON.parse(noteDraft ?? 'null')?.data.title).toBe('Test Note edited')
+
+    rerender(<Note note={undefined} {...props} />)
+    expect(screen.getByPlaceholderText('Note title')).toHaveValue('')
+    act(() => closePage('signed-out'))
+
+    expect(localStorage.getItem('tiddly:draft:note:note-1')).toBe(noteDraft)
+    expect(localStorage.getItem('tiddly:draft:note:new')).toBeNull()
   })
 
   it.each(['takeover', 'replacement failure'])('bypasses beforeunload only during confirmed deletion (%s)', async (outcome) => {

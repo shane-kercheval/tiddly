@@ -9,6 +9,8 @@ import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes, Link } from 'react-router-dom'
 import { NoteDetail } from './NoteDetail'
+import { withPageOwner } from '../hooks/useOwnedLocationState'
+import { setPageOwnerForTests } from '../utils/pageSession'
 import type { Note } from '../types'
 
 // Mock toast
@@ -445,6 +447,10 @@ describe('NoteDetail page', () => {
   })
 
   describe('create then stay on page', () => {
+    beforeEach(() => {
+      setPageOwnerForTests('userA')
+    })
+
     it('should navigate to note URL with state after creating', async () => {
       const user = userEvent.setup()
       const createdNote = { ...mockNote, id: 'new-note-id', title: 'New Note' }
@@ -467,7 +473,7 @@ describe('NoteDetail page', () => {
           '/app/notes/new-note-id',
           {
             replace: true,
-            state: { note: createdNote, fromCreate: true },
+            state: { note: createdNote, fromCreate: true, pageOwner: 'userA' },
           }
         )
       })
@@ -478,7 +484,7 @@ describe('NoteDetail page', () => {
 
       render(
         <MemoryRouter
-          initialEntries={[{ pathname: '/app/notes/123', state: { note: passedNote } }]}
+          initialEntries={[{ pathname: '/app/notes/123', state: withPageOwner({ note: passedNote }) }]}
         >
           <Routes>
             <Route path="/app/notes/:id" element={<NoteDetail />} />
@@ -498,12 +504,32 @@ describe('NoteDetail page', () => {
       expect(mockTrackNoteUsage).toHaveBeenCalledWith('123')
     })
 
+    it('should fetch the note and not render a note that another account stamped', async () => {
+      const passedNote = { ...mockNote, id: '123', title: "Another account's note" }
+
+      render(
+        <MemoryRouter
+          initialEntries={[{ pathname: '/app/notes/123', state: { note: passedNote, pageOwner: 'userB' } }]}
+        >
+          <Routes>
+            <Route path="/app/notes/:id" element={<NoteDetail />} />
+          </Routes>
+        </MemoryRouter>
+      )
+
+      expect(screen.queryByDisplayValue("Another account's note")).not.toBeInTheDocument()
+      await waitFor(() => {
+        expect(mockFetchNote).toHaveBeenCalledWith('123')
+      })
+      expect(screen.queryByDisplayValue("Another account's note")).not.toBeInTheDocument()
+    })
+
     it('should fetch note if passed note ID does not match route ID', async () => {
       const passedNote = { ...mockNote, id: 'different-id', title: 'Wrong Note' }
 
       render(
         <MemoryRouter
-          initialEntries={[{ pathname: '/app/notes/123', state: { note: passedNote } }]}
+          initialEntries={[{ pathname: '/app/notes/123', state: withPageOwner({ note: passedNote }) }]}
         >
           <Routes>
             <Route path="/app/notes/:id" element={<NoteDetail />} />

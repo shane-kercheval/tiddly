@@ -9,6 +9,8 @@ import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes, Link } from 'react-router-dom'
 import { PromptDetail } from './PromptDetail'
+import { withPageOwner } from '../hooks/useOwnedLocationState'
+import { setPageOwnerForTests } from '../utils/pageSession'
 import type { Prompt } from '../types'
 
 // Mock toast
@@ -566,6 +568,10 @@ describe('PromptDetail page', () => {
   })
 
   describe('create then stay on page', () => {
+    beforeEach(() => {
+      setPageOwnerForTests('userA')
+    })
+
     it('should navigate to prompt URL with state after creating', async () => {
       const user = userEvent.setup()
       const createdPrompt = { ...mockPrompt, id: 'new-prompt-id', name: 'new-prompt' }
@@ -600,7 +606,7 @@ describe('PromptDetail page', () => {
           '/app/prompts/new-prompt-id',
           {
             replace: true,
-            state: { prompt: createdPrompt, fromCreate: true },
+            state: { prompt: createdPrompt, fromCreate: true, pageOwner: 'userA' },
           }
         )
       })
@@ -611,7 +617,7 @@ describe('PromptDetail page', () => {
 
       render(
         <MemoryRouter
-          initialEntries={[{ pathname: '/app/prompts/123', state: { prompt: passedPrompt } }]}
+          initialEntries={[{ pathname: '/app/prompts/123', state: withPageOwner({ prompt: passedPrompt }) }]}
         >
           <Routes>
             <Route path="/app/prompts/:id" element={<PromptDetail />} />
@@ -631,12 +637,32 @@ describe('PromptDetail page', () => {
       expect(mockTrackPromptUsage).toHaveBeenCalledWith('123')
     })
 
+    it('should fetch the prompt and not render a prompt that another account stamped', async () => {
+      const passedPrompt = { ...mockPrompt, id: '123', title: "Another account's prompt" }
+
+      render(
+        <MemoryRouter
+          initialEntries={[{ pathname: '/app/prompts/123', state: { prompt: passedPrompt, pageOwner: 'userB' } }]}
+        >
+          <Routes>
+            <Route path="/app/prompts/:id" element={<PromptDetail />} />
+          </Routes>
+        </MemoryRouter>
+      )
+
+      expect(screen.queryByDisplayValue("Another account's prompt")).not.toBeInTheDocument()
+      await waitFor(() => {
+        expect(mockFetchPrompt).toHaveBeenCalledWith('123')
+      })
+      expect(screen.queryByDisplayValue("Another account's prompt")).not.toBeInTheDocument()
+    })
+
     it('should fetch prompt if passed prompt ID does not match route ID', async () => {
       const passedPrompt = { ...mockPrompt, id: 'different-id', name: 'wrong-prompt' }
 
       render(
         <MemoryRouter
-          initialEntries={[{ pathname: '/app/prompts/123', state: { prompt: passedPrompt } }]}
+          initialEntries={[{ pathname: '/app/prompts/123', state: withPageOwner({ prompt: passedPrompt }) }]}
         >
           <Routes>
             <Route path="/app/prompts/:id" element={<PromptDetail />} />

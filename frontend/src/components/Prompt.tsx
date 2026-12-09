@@ -14,6 +14,7 @@
  * - Read-only mode for deleted items
  */
 import { isLeavingDeletedAccount } from '../stores/sessionExpiryStore'
+import { isPageClosed } from '../utils/pageSession'
 import { useState, useEffect, useCallback, useRef, useMemo } from 'react'
 import type { ReactNode, FormEvent, MouseEvent as ReactMouseEvent } from 'react'
 import axios from 'axios'
@@ -539,7 +540,7 @@ export function Prompt({
   // beforeunload handler for navigation warning
   useEffect(() => {
     const handleBeforeUnload = (e: BeforeUnloadEvent): void => {
-      if (isDirty && !isModalOpen && !isPreviewModalOpen && !isLeavingDeletedAccount()) {
+      if (isDirty && !isModalOpen && !isPreviewModalOpen && !isLeavingDeletedAccount() && !isPageClosed()) {
         e.preventDefault()
         e.returnValue = '' // Required for Chrome to show the dialog
       }

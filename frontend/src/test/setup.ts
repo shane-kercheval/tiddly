@@ -1,7 +1,14 @@
 import '@testing-library/jest-dom'
-import { vi } from 'vitest'
+import { beforeEach, vi } from 'vitest'
 import type { ReactNode } from 'react'
 import { createElement } from 'react'
+import { resetPageForTests } from '../utils/pageSession'
+
+// Every test starts on a page with no owner. This file must not load anything
+// that imports `config`: a module loaded here ignores a test file's mock of it.
+beforeEach(() => {
+  resetPageForTests()
+})
 
 if (!Range.prototype.getClientRects) {
   Range.prototype.getClientRects = () => ([] as unknown as DOMRectList)

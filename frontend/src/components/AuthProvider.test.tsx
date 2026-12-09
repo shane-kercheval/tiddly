@@ -12,6 +12,7 @@ import { queryClient } from '../queryClient'
 import { useAIStore } from '../stores/aiStore'
 import { useSessionExpiryStore } from '../stores/sessionExpiryStore'
 import { observeDeletionPage, runDeletionAttempt, useDeletionAttemptStore } from '../utils/accountDeletionAttempt'
+import { getPageSnapshot } from '../utils/pageSession'
 import { readReadingMode, writeReadingMode } from '../utils/readingModeCache'
 import { ClerkAPIResponseError } from '@clerk/shared/error'
 
@@ -492,6 +493,9 @@ describe('AuthProvider', () => {
       expect(mockSignOut).toHaveBeenCalledWith({
         redirectUrl: window.location.origin,
       })
+      expect(getPageSnapshot().closedReason).toBe('signed-out')
+      expect(screen.getByText('Signing out...')).toBeInTheDocument()
+      await waitFor(() => expect(mockReplaceLocation).toHaveBeenCalledExactlyOnceWith('/'))
     })
 
     it('status derives userId and userEmail from the Clerk user', () => {

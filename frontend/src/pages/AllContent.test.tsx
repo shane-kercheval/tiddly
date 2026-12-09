@@ -15,6 +15,8 @@ import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Routes, Route, Link } from 'react-router-dom'
 import { AllContent } from './AllContent'
+import { withPageOwner } from '../hooks/useOwnedLocationState'
+import { setPageOwnerForTests } from '../utils/pageSession'
 import type { ContentListItem, ContentListResponse, ContentSearchParams } from '../types'
 
 // Mock data
@@ -1795,8 +1797,9 @@ describe('AllContent', () => {
 
     it('restores selection from location state on mount', async () => {
       mockContentQueryData = createMockResponse(threeItems)
+      setPageOwnerForTests('userA')
       render(
-        <MemoryRouter initialEntries={[{ pathname: '/app/content', state: { selectedContentIndex: 2 } }]}>
+        <MemoryRouter initialEntries={[{ pathname: '/app/content', state: withPageOwner({ selectedContentIndex: 2 }) }]}>
           <Routes>
             <Route path="/app/content" element={<AllContent />} />
           </Routes>
@@ -1819,8 +1822,9 @@ describe('AllContent', () => {
     it('restored selection resets to -1 on subsequent filter changes', async () => {
       const user = userEvent.setup()
       mockContentQueryData = createMockResponse(threeItems)
+      setPageOwnerForTests('userA')
       render(
-        <MemoryRouter initialEntries={[{ pathname: '/app/content', state: { selectedContentIndex: 2 } }]}>
+        <MemoryRouter initialEntries={[{ pathname: '/app/content', state: withPageOwner({ selectedContentIndex: 2 }) }]}>
           <Routes>
             <Route path="/app/content" element={<AllContent />} />
           </Routes>

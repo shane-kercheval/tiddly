@@ -5,14 +5,24 @@
  * path (re-auth is the only way forward; drafts protect the work).
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, waitFor } from '@testing-library/react'
-import { useAuth, useSession } from '@clerk/clerk-react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { AxiosError, type AxiosAdapter } from 'axios'
+import { useState, type ReactNode } from 'react'
+import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { useAuth, useClerk, useSession, useUser } from '@clerk/clerk-react'
+import { AuthProvider } from './AuthProvider'
+import { ProtectedRoute } from './ProtectedRoute'
 import { SessionExpiryGuard } from './SessionExpiredDialog'
+import { api } from '../services/api'
 import { useSessionExpiryStore } from '../stores/sessionExpiryStore'
+import { setPageOwnerForTests } from '../utils/pageSession'
 
 let mockIsDevMode = false
 
+vi.unmock('../hooks/useAuthStatus')
+
 vi.mock('../config', () => ({
+  config: { apiUrl: 'http://localhost:8000', clerk: { publishableKey: 'unused' } },
   get isDevMode() {
     return mockIsDevMode
   },
@@ -20,16 +30,45 @@ vi.mock('../config', () => ({
 
 const mockSignInProps = vi.fn()
 vi.mock('@clerk/clerk-react', () => ({
+  ClerkProvider: ({ children }: { children: ReactNode }) => children,
   SignIn: (props: Record<string, unknown>) => {
     mockSignInProps(props)
     return <div data-testid="clerk-sign-in" />
   },
   useAuth: vi.fn(),
+  useClerk: vi.fn(),
   useSession: vi.fn(),
+  useUser: vi.fn(),
 }))
 
 function setExpired(): void {
   useSessionExpiryStore.setState({ expired: true, pending: [] })
+}
+
+function token(userId: string): string {
+  return `test.${btoa(JSON.stringify({ sub: userId }))}.test`
+}
+
+function mockActiveAccount(initialUserId: string): (next: string | null) => void {
+  let userId: string | null = initialUserId
+  const getToken = async (): Promise<string | null> => userId ? token(userId) : null
+  vi.mocked(useAuth).mockImplementation(() => ({
+    isLoaded: true, isSignedIn: userId !== null, userId, getToken,
+  }) as ReturnType<typeof useAuth>)
+  vi.mocked(useUser).mockReturnValue({ user: null } as ReturnType<typeof useUser>)
+  const clerk = { get user() { return userId ? { id: userId } : null } }
+  vi.mocked(useClerk).mockReturnValue(clerk as ReturnType<typeof useClerk>)
+  return (next) => { userId = next }
+}
+
+function DraftEditor({ save }: { save: (title: string) => void }): ReactNode {
+  const [title, setTitle] = useState('')
+  return (
+    <>
+      <input aria-label="Note title" value={title} onChange={(event) => setTitle(event.target.value)} />
+      <button type="button" onClick={() => save(title)}>Save note</button>
+    </>
+  )
 }
 
 describe('SessionExpiryGuard', () => {
@@ -93,6 +132,129 @@ describe('SessionExpiryGuard', () => {
     )
   })
 
+  it('does not submit a parked note save under a different account after re-auth', async () => {
+    const setActiveAccount = mockActiveAccount('userA')
+    const attempts: { account: string; title: string }[] = []
+    const adapter: AxiosAdapter = async (config) => {
+      const authorization = config.headers.get('Authorization')
+      const account = authorization === `Bearer ${token('userA')}` ? 'userA'
+        : authorization === `Bearer ${token('userB')}` ? 'userB' : 'unknown'
+      attempts.push({ account, title: (JSON.parse(config.data) as { title: string }).title })
+      const response = { data: {}, status: 200, statusText: 'OK', headers: {}, config }
+      if (account === 'userA') {
+        setActiveAccount(null)
+        throw new AxiosError('Session expired', undefined, config, undefined, { ...response, status: 401 })
+      }
+      return response
+    }
+    const app = () => (
+      <MemoryRouter><AuthProvider><SessionExpiryGuard /></AuthProvider></MemoryRouter>
+    )
+    const { rerender } = render(app())
+
+    try {
+      const save = api.post('/notes/', { title: 'Note from A' }, { adapter }).catch(() => {})
+      await waitFor(() => expect(useSessionExpiryStore.getState().pending).toHaveLength(1))
+      rerender(app())
+      expect(screen.getByText('Your session expired')).toBeInTheDocument()
+      expect(attempts).toEqual([{ account: 'userA', title: 'Note from A' }])
+
+      setActiveAccount('userB')
+      rerender(app())
+
+      await save
+      expect(attempts).toEqual([{ account: 'userA', title: 'Note from A' }])
+    } finally {
+      useSessionExpiryStore.getState().reset()
+    }
+  })
+
+  it('does not expose an unsaved editor from the previous account after an external sign-in', async () => {
+    const setActiveAccount = mockActiveAccount('userA')
+    const submissions: { account: string; title: string }[] = []
+    const adapter: AxiosAdapter = async (config) => {
+      const account = config.headers.get('Authorization') === `Bearer ${token('userB')}`
+        ? 'userB' : 'other'
+      submissions.push({ account, title: (JSON.parse(config.data) as { title: string }).title })
+      return { data: {}, status: 201, statusText: 'Created', headers: {}, config }
+    }
+    let save: Promise<unknown> | undefined
+    const submit = (title: string): void => {
+      save = api.post('/notes/', { title }, { adapter }).catch(() => {})
+    }
+    const app = () => (
+      <MemoryRouter initialEntries={['/app/notes/new']}>
+        <AuthProvider>
+          <SessionExpiryGuard />
+          <Routes>
+            <Route element={<ProtectedRoute />}>
+              <Route path="/app/notes/new" element={<DraftEditor save={submit} />} />
+            </Route>
+          </Routes>
+        </AuthProvider>
+      </MemoryRouter>
+    )
+    const { rerender } = render(app())
+    fireEvent.change(screen.getByRole('textbox', { name: 'Note title' }), { target: { value: 'Note from A' } })
+
+    setActiveAccount(null)
+    rerender(app())
+    expect(screen.getByText('Your session expired')).toBeInTheDocument()
+    expect(useSessionExpiryStore.getState().pending).toHaveLength(0)
+
+    setActiveAccount('userB')
+    rerender(app())
+
+    const retainedDraft = screen.queryByDisplayValue('Note from A') !== null
+    if (retainedDraft) {
+      fireEvent.click(screen.getByRole('button', { name: 'Save note' }))
+      await save
+    }
+    expect({
+      expiryDialogOpen: screen.queryByText('Your session expired') !== null,
+      retainedDraft,
+      submissions,
+      parkedRequests: useSessionExpiryStore.getState().pending.length,
+    }).toEqual({ expiryDialogOpen: false, retainedDraft: false, submissions: [], parkedRequests: 0 })
+  })
+
+  it('does not retry a late 401 under the new account before parking', async () => {
+    const setActiveAccount = mockActiveAccount('userA')
+    let release401!: () => void
+    const lateResponse = new Promise<void>((resolve) => { release401 = resolve })
+    const attempts: string[] = []
+    const adapter: AxiosAdapter = async (config) => {
+      const authorization = config.headers.get('Authorization')
+      const account = authorization === `Bearer ${token('userA')}` ? 'userA'
+        : authorization === `Bearer ${token('userB')}` ? 'userB' : 'unknown'
+      attempts.push(account)
+      const response = { data: {}, status: 201, statusText: 'Created', headers: {}, config }
+      if (attempts.length === 1) {
+        await lateResponse
+        throw new AxiosError('Unauthorized', undefined, config, undefined, { ...response, status: 401 })
+      }
+      return response
+    }
+    const app = () => (
+      <MemoryRouter><AuthProvider><SessionExpiryGuard /></AuthProvider></MemoryRouter>
+    )
+    const { rerender } = render(app())
+
+    const save = api.post('/notes/', { title: 'Note from A' }, { adapter }).catch(() => {})
+    await waitFor(() => expect(attempts).toEqual(['userA']))
+
+    setActiveAccount(null)
+    rerender(app())
+    setActiveAccount('userB')
+    rerender(app())
+    release401()
+
+    await save
+    expect({ attempts, parkedRequests: useSessionExpiryStore.getState().pending.length }).toEqual({
+      attempts: ['userA'], parkedRequests: 0,
+    })
+  })
+
   it('does NOT auto-resume in the desync case (expired while Clerk still signed-in)', async () => {
     // The backend rejects a token Clerk's client believes is valid, so we
     // enter `expired` with isSignedIn already true and never transitioning.
@@ -130,5 +292,28 @@ describe('SessionExpiryGuard', () => {
     await waitFor(() =>
       expect(document.body.classList.contains('session-expired')).toBe(false),
     )
+  })
+
+  describe('the account it asks for', () => {
+    const rest = 'to continue. Your work is saved as a draft, and any pending save will finish automatically. '
+      + 'If you sign in with a different account, this page closes and the pending save is not sent.'
+
+    it("names the page owner's email in bold, rendered with no provider around it", () => {
+      setPageOwnerForTests('userA', 'ada@example.com')
+      setExpired()
+      render(<SessionExpiryGuard />)
+
+      expect(screen.getByText('Your session expired')).toBeInTheDocument()
+      expect(screen.getByText('ada@example.com').tagName).toBe('STRONG')
+      expect(screen.getByText(/^Sign back in as/).textContent).toBe(`Sign back in as ada@example.com ${rest}`)
+    })
+
+    it('asks for the same account when the email is not known', () => {
+      setPageOwnerForTests('userA')
+      setExpired()
+      render(<SessionExpiryGuard />)
+
+      expect(screen.getByText(/^Sign back in/).textContent).toBe(`Sign back in with the same account ${rest}`)
+    })
   })
 })

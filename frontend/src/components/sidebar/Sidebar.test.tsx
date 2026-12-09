@@ -117,6 +117,7 @@ vi.mock('../../utils/invalidateFilterQueries', () => ({
 
 // Import after mocks are set up
 import { Sidebar } from './Sidebar'
+import { setPageOwnerForTests } from '../../utils/pageSession'
 
 // Helper component to observe path changes
 function PathObserver({
@@ -338,6 +339,7 @@ describe('Sidebar', () => {
     it('uses the current filter route when adding a bookmark from a filter view', async () => {
       const user = userEvent.setup()
       const locations: ReturnType<typeof useLocation>[] = []
+      setPageOwnerForTests('userA')
 
       render(<Sidebar />, {
         wrapper: createWrapper(['/app/content/filters/5?foo=bar'], undefined, (location) => {
@@ -354,6 +356,7 @@ describe('Sidebar', () => {
         expect(lastLocation?.state).toMatchObject({
           returnTo: '/app/content/filters/5?foo=bar',
           initialTags: ['work', 'urgent'],
+          pageOwner: 'userA',
         })
       })
     })
@@ -361,6 +364,7 @@ describe('Sidebar', () => {
     it('passes filter tags when creating a note from a filter view', async () => {
       const user = userEvent.setup()
       const locations: ReturnType<typeof useLocation>[] = []
+      setPageOwnerForTests('userA')
 
       render(<Sidebar />, {
         wrapper: createWrapper(['/app/content/filters/5'], undefined, (location) => {
@@ -377,6 +381,7 @@ describe('Sidebar', () => {
         expect(lastLocation?.state).toMatchObject({
           returnTo: '/app/content/filters/5',
           initialTags: ['work', 'urgent'],
+          pageOwner: 'userA',
         })
       })
     })

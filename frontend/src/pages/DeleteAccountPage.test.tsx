@@ -13,6 +13,7 @@ import { useAIStore } from '../stores/aiStore'
 import { isLeavingDeletedAccount, useSessionExpiryStore } from '../stores/sessionExpiryStore'
 import { useDeletionAttemptStore } from '../utils/accountDeletionAttempt'
 import { accountDeletionEvidence } from '../utils/accountDeletionSignals'
+import { setPageOwnerForTests } from '../utils/pageSession'
 import { readReadingMode, writeReadingMode } from '../utils/readingModeCache'
 import { AccountDeleted } from './AccountDeleted'
 import { DeleteAccountPage } from './DeleteAccountPage'
@@ -533,6 +534,7 @@ describe('DeleteAccountPage', () => {
   it('uses a matching backend deletion response when the Clerk response is lost', async () => {
     let reject!: (error: Error) => void
     vi.mocked(accountA.delete).mockImplementationOnce(() => new Promise((_resolve, fail) => { reject = fail }))
+    setPageOwnerForTests('userA')
     const eject = setupAuthInterceptor(async () => `fixture.${btoa(JSON.stringify({ sub: 'userA' }))}.fixture`, vi.fn(), () => 'userA')
     try {
       render(memoryTree())
@@ -675,6 +677,7 @@ describe('DeleteAccountPage', () => {
     let reject!: (error: Error) => void
     vi.mocked(accountA.delete).mockImplementationOnce(() => new Promise((_resolve, fail) => { reject = fail }))
     localStorage.setItem(draftKey, 'draft')
+    setPageOwnerForTests('userA')
     const eject = setupAuthInterceptor(async () => `fixture.${btoa(JSON.stringify({ sub: 'userA' }))}.fixture`, vi.fn(), () => 'userA')
     try {
       render(memoryTree())
@@ -853,6 +856,75 @@ describe('DeleteAccountPage', () => {
     expect(confirmationInput()).toBeEnabled()
   })
 
+  describe('when another account arrives on the page', () => {
+    function boundaryTree(): ReactNode {
+      return (
+        <WithClerk>
+          <MemoryRouter initialEntries={['/app/delete-account']}>
+            <AuthProvider>
+              <LocationProbe />
+              <Routes>
+                <Route element={<ProtectedRoute />}>
+                  <Route path="/app/delete-account" element={<DeleteAccountPage />} />
+                </Route>
+                <Route path="/account-deleted" element={<AccountDeleted />} />
+              </Routes>
+            </AuthProvider>
+          </MemoryRouter>
+        </WithClerk>
+      )
+    }
+
+    function expectClosedForBWithoutTeardown(): void {
+      expect(screen.getByText('Switching accounts...')).toBeInTheDocument()
+      expect(screen.queryByText('alice@example.com')).not.toBeInTheDocument()
+      expect(screen.queryByText('bob@example.com')).not.toBeInTheDocument()
+      expect(replaceLocation).toHaveBeenCalledExactlyOnceWith('/app/content')
+      expect(signOut).not.toHaveBeenCalled()
+      expect(localStorage.getItem(draftKey)).toBe('draft')
+      expect(useAIStore.getState().useCaseConfigs.suggestions.apiKey).toBe('key-of-userA')
+      expect(useSessionExpiryStore.getState().deletionConfirmation).toBeNull()
+    }
+
+    beforeEach(() => {
+      localStorage.setItem(draftKey, 'draft')
+      useAIStore.getState().setApiKey('suggestions', 'key-of-userA')
+    })
+
+    it("closes the page and sends B to /app/content while A's deletion is pending", async () => {
+      const resolveDelete = holdDelete(accountA)
+      const { rerender } = render(boundaryTree())
+      confirmWith()
+      await waitFor(() => expect(useSessionExpiryStore.getState().deletionPending).toBe(true))
+
+      await act(async () => {
+        switchIdentity(fixtureUser('userB', 'bob@example.com'))
+        rerender(boundaryTree())
+      })
+      expectClosedForBWithoutTeardown()
+
+      await act(async () => { resolveDelete() })
+      expectClosedForBWithoutTeardown()
+    })
+
+    it("closes the page and sends B to /app/content while A's recovery screen is showing", async () => {
+      vi.useFakeTimers()
+      vi.mocked(accountA.delete).mockRejectedValueOnce(new Error('Response lost'))
+      const { rerender } = render(boundaryTree())
+      confirmWith()
+      await act(async () => { await vi.advanceTimersByTimeAsync(3000) })
+      expect(screen.getByRole('heading', { name: 'Deletion could not be confirmed' })).toBeInTheDocument()
+
+      await act(async () => {
+        switchIdentity(fixtureUser('userB', 'bob@example.com'))
+        rerender(boundaryTree())
+      })
+
+      expect(screen.queryByRole('heading', { name: 'Deletion could not be confirmed' })).not.toBeInTheDocument()
+      expectClosedForBWithoutTeardown()
+    })
+  })
+
   it("keeps B's expiry and parked work if B took over and signed out before A's deletion settled", async () => {
     const resolve = holdDelete(accountA)
     const { rerender } = render(memoryTree())
@@ -977,6 +1049,7 @@ describe('DeleteAccountPage', () => {
     vi.useFakeTimers()
     vi.mocked(accountA.delete).mockImplementationOnce(() => new Promise<void>(() => {}))
     signOut.mockReturnValueOnce(new Promise<void>(() => {}))
+    setPageOwnerForTests('userA')
     const eject = setupAuthInterceptor(async () => `fixture.${btoa(JSON.stringify({ sub: 'userA' }))}.fixture`, vi.fn(), () => 'userA')
     try {
       render(memoryTree())
@@ -1251,6 +1324,8 @@ describe('DeleteAccountPage', () => {
     vi.mocked(accountA.delete).mockResolvedValueOnce(undefined)
     localStorage.setItem(draftKey, 'draft')
     const teardown = vi.fn()
+    // B owns the page so the gate sends B's token, and the response handler's own account check is what runs.
+    setPageOwnerForTests('userB')
     const eject = setupAuthInterceptor(
       async () => `fixture.${btoa(JSON.stringify({ sub: 'userB' }))}.fixture`, teardown, () => 'userA',
     )

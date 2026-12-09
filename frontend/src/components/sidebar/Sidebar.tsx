@@ -4,6 +4,7 @@
 import { useState, useMemo, useCallback, useEffect } from 'react'
 import type { ReactNode } from 'react'
 import { useNavigate, useLocation } from 'react-router-dom'
+import { withPageOwner } from '../../hooks/useOwnedLocationState'
 import toast from 'react-hot-toast'
 import { prefetchRoute } from '../../routePrefetch'
 import {
@@ -164,30 +165,30 @@ function SidebarContent({ isCollapsed, onNavClick, onOpenPalette }: SidebarConte
   // Quick-add handlers
   const handleQuickAddBookmark = (): void => {
     navigate('/app/bookmarks/new', {
-      state: {
+      state: withPageOwner({
         returnTo: location.pathname + location.search,
         initialTags: initialTagsFromFilter,
-      },
+      }),
     })
     onNavClick?.()
   }
 
   const handleQuickAddNote = (): void => {
     navigate('/app/notes/new', {
-      state: {
+      state: withPageOwner({
         returnTo: location.pathname + location.search,
         initialTags: initialTagsFromFilter,
-      },
+      }),
     })
     onNavClick?.()
   }
 
   const handleQuickAddPrompt = (): void => {
     navigate('/app/prompts/new', {
-      state: {
+      state: withPageOwner({
         returnTo: location.pathname + location.search,
         initialTags: initialTagsFromFilter,
-      },
+      }),
     })
     onNavClick?.()
   }

@@ -7,7 +7,7 @@
  */
 import { useState, useEffect, useCallback } from 'react'
 import type { ReactNode } from 'react'
-import { useParams, useLocation, useNavigate } from 'react-router-dom'
+import { useParams, useNavigate } from 'react-router-dom'
 import { useQueryClient } from '@tanstack/react-query'
 import toast from 'react-hot-toast'
 import { Bookmark as BookmarkComponent } from '../components/Bookmark'
@@ -17,6 +17,7 @@ import { HistorySidebar } from '../components/HistorySidebar'
 import { ContentAreaSpinner, ErrorState } from '../components/ui'
 import { useBookmarks } from '../hooks/useBookmarks'
 import { useReturnNavigation } from '../hooks/useReturnNavigation'
+import { useOwnedLocationState } from '../hooks/useOwnedLocationState'
 import { useLinkedNavigation } from '../hooks/useLinkedNavigation'
 import {
   useCreateBookmark,
@@ -51,7 +52,6 @@ function getBookmarkViewState(bookmark: BookmarkType): BookmarkViewState {
  */
 export function BookmarkDetail(): ReactNode {
   const { id } = useParams<{ id: string }>()
-  const location = useLocation()
   const navigate = useNavigate()
 
   // Determine if this is create mode
@@ -74,12 +74,12 @@ export function BookmarkDetail(): ReactNode {
     }
   }, [activePanel, setActivePanel])
 
-  const locationState = location.state as {
+  const locationState = useOwnedLocationState<{
     initialTags?: string[]
     initialUrl?: string
     initialRelationships?: RelationshipInputPayload[]
     initialLinkedItems?: LinkedItem[]
-  } | undefined
+  }>()
   // Pre-populate tags from the 'active' view (most common originating context)
   const selectedTags = useTagFilterStore((state) => state.getSelectedTags('active'))
   const initialTags = locationState?.initialTags ?? (selectedTags.length > 0 ? selectedTags : undefined)

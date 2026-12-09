@@ -15,6 +15,7 @@ import { useContentQuery } from '../hooks/useContentQuery'
 import { useContentView } from '../hooks/useContentView'
 import { useContentUrlParams } from '../hooks/useContentUrlParams'
 import { useReturnNavigation } from '../hooks/useReturnNavigation'
+import { useOwnedLocationState, withPageOwner } from '../hooks/useOwnedLocationState'
 import { useBookmarks } from '../hooks/useBookmarks'
 import {
   useDeleteBookmark,
@@ -234,11 +235,11 @@ export function AllContent(): ReactNode {
   usePasteUrlHandler((url) => {
     if (currentView === 'active') {
       navigate('/app/bookmarks/new', {
-        state: {
+        state: withPageOwner({
           ...createReturnState(),
           initialUrl: url,
           initialTags: initialTagsFromFilter,
-        },
+        }),
       })
     }
   })
@@ -402,7 +403,7 @@ export function AllContent(): ReactNode {
 
   // Bookmark action handlers
   const handleEditClick = (bookmark: BookmarkListItem): void => {
-    navigate(`/app/bookmarks/${bookmark.id}`, { state: { ...createReturnState(), selectedContentIndex: selectedIndexRef.current } })
+    navigate(`/app/bookmarks/${bookmark.id}`, { state: withPageOwner({ ...createReturnState(), selectedContentIndex: selectedIndexRef.current }) })
   }
 
   const handleDeleteBookmark = async (bookmark: BookmarkListItem): Promise<void> => {
@@ -474,7 +475,7 @@ export function AllContent(): ReactNode {
 
   // Note action handlers
   const handleViewNote = (note: NoteListItem): void => {
-    navigate(`/app/notes/${note.id}`, { state: { ...createReturnState(), selectedContentIndex: selectedIndexRef.current } })
+    navigate(`/app/notes/${note.id}`, { state: withPageOwner({ ...createReturnState(), selectedContentIndex: selectedIndexRef.current }) })
   }
 
   const handleDeleteNote = async (note: NoteListItem): Promise<void> => {
@@ -546,7 +547,7 @@ export function AllContent(): ReactNode {
 
   // Prompt action handlers
   const handleViewPrompt = (prompt: PromptListItem): void => {
-    navigate(`/app/prompts/${prompt.id}`, { state: { ...createReturnState(), selectedContentIndex: selectedIndexRef.current } })
+    navigate(`/app/prompts/${prompt.id}`, { state: withPageOwner({ ...createReturnState(), selectedContentIndex: selectedIndexRef.current }) })
   }
 
   const handleDeletePrompt = async (prompt: PromptListItem): Promise<void> => {
@@ -670,15 +671,15 @@ export function AllContent(): ReactNode {
 
   // Quick-add handlers
   const handleQuickAddBookmark = useCallback((): void => {
-    navigate('/app/bookmarks/new', { state: { ...createReturnState(), initialTags: initialTagsFromFilter } })
+    navigate('/app/bookmarks/new', { state: withPageOwner({ ...createReturnState(), initialTags: initialTagsFromFilter }) })
   }, [navigate, createReturnState, initialTagsFromFilter])
 
   const handleQuickAddNote = useCallback((): void => {
-    navigate('/app/notes/new', { state: { ...createReturnState(), initialTags: initialTagsFromFilter } })
+    navigate('/app/notes/new', { state: withPageOwner({ ...createReturnState(), initialTags: initialTagsFromFilter }) })
   }, [navigate, createReturnState, initialTagsFromFilter])
 
   const handleQuickAddPrompt = useCallback((): void => {
-    navigate('/app/prompts/new', { state: { ...createReturnState(), initialTags: initialTagsFromFilter } })
+    navigate('/app/prompts/new', { state: withPageOwner({ ...createReturnState(), initialTags: initialTagsFromFilter }) })
   }, [navigate, createReturnState, initialTagsFromFilter])
 
   const contentTypeActions = useMemo<Record<ContentType, {
@@ -705,7 +706,7 @@ export function AllContent(): ReactNode {
 
   // Keyboard navigation for content list
   // Restore selection from return navigation (e.g. after viewing a note and pressing back)
-  const restoredIndex = (location.state as { selectedContentIndex?: number } | null)?.selectedContentIndex
+  const restoredIndex = useOwnedLocationState<{ selectedContentIndex?: number }>()?.selectedContentIndex
   const initialContentIndex = restoredIndex ?? -1
   // Ref tracks current selection so navigation handlers (defined earlier) can include it in state
   const selectedIndexRef = useRef(initialContentIndex)

@@ -14,6 +14,7 @@
  * - Fetch metadata functionality
  */
 import { isLeavingDeletedAccount } from '../stores/sessionExpiryStore'
+import { isPageClosed } from '../utils/pageSession'
 import { useState, useEffect, useCallback, useRef, useMemo } from 'react'
 import type { ReactNode, FormEvent, MouseEvent as ReactMouseEvent } from 'react'
 import axios from 'axios'
@@ -510,7 +511,7 @@ export function Bookmark({
   // beforeunload handler for navigation warning
   useEffect(() => {
     const handleBeforeUnload = (e: BeforeUnloadEvent): void => {
-      if (isDirty && !isModalOpen && !isLeavingDeletedAccount()) {
+      if (isDirty && !isModalOpen && !isLeavingDeletedAccount() && !isPageClosed()) {
         e.preventDefault()
         e.returnValue = '' // Required for Chrome to show the dialog
       }

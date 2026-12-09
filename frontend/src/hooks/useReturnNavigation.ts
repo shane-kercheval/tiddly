@@ -18,6 +18,7 @@
  */
 import { useCallback } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
+import { useOwnedLocationState, withPageOwner } from './useOwnedLocationState'
 
 interface ReturnNavigationState {
   returnTo?: string
@@ -36,17 +37,17 @@ export function useReturnNavigation(): UseReturnNavigationResult {
   const location = useLocation()
   const navigate = useNavigate()
 
-  const locationState = location.state as ReturnNavigationState | undefined
+  const locationState = useOwnedLocationState<ReturnNavigationState & Record<string, unknown>>()
   const returnTo = locationState?.returnTo
 
   const navigateBack = useCallback((): void => {
     // Forward any extra state (e.g. selectedContentIndex) back to the list page
     const restState = Object.fromEntries(
-      Object.entries((locationState ?? {}) as Record<string, unknown>).filter(([k]) => k !== 'returnTo')
+      Object.entries(locationState ?? {}).filter(([k]) => k !== 'returnTo')
     )
     const destination = returnTo ?? '/app/content'
     if (Object.keys(restState).length > 0) {
-      navigate(destination, { state: restState })
+      navigate(destination, { state: withPageOwner(restState) })
     } else {
       navigate(destination)
     }

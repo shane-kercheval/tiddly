@@ -54,4 +54,28 @@ export default defineConfig([
       ],
     },
   },
+  {
+    // Navigation state can hold another account's note: read it only through the
+    // hook, which checks the page-owner stamp. These selectors catch the common
+    // ways to read it elsewhere, not every way: a renamed copy of the location
+    // object passes. Tests read raw state in probes.
+    files: ['src/**/*.{ts,tsx}'],
+    ignores: ['src/**/*.test.{ts,tsx}', 'src/hooks/useOwnedLocationState.ts'],
+    rules: {
+      'no-restricted-syntax': [
+        'error',
+        ...[
+          "MemberExpression[property.name='state'][object.name='location']",
+          "MemberExpression[property.name='state'][object.callee.name='useLocation']",
+          "VariableDeclarator[init.callee.name='useLocation'] > ObjectPattern > Property[key.name='state']",
+          "VariableDeclarator[init.name='location'] > ObjectPattern > Property[key.name='state']",
+          "MemberExpression[property.name='state'][object.property.name='history']",
+          "MemberExpression[property.name='state'][object.name='history']",
+        ].map((selector) => ({
+          selector,
+          message: 'Read navigation state through useOwnedLocationState (hooks/useOwnedLocationState).',
+        })),
+      ],
+    },
+  },
 ])

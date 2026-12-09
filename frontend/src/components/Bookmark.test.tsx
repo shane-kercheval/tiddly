@@ -5,13 +5,14 @@
  * plus Bookmark-specific tests for unique functionality.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { screen, waitFor, fireEvent } from '@testing-library/react'
+import { act, screen, waitFor, fireEvent } from '@testing-library/react'
 import { useRef } from 'react'
 import userEvent from '@testing-library/user-event'
 import axios from 'axios'
 import { renderWithRouter } from '../test-utils'
 import { runAccountDeletedTeardown } from '../utils/accountDeletedTeardown'
 import { replaceLocation } from '../utils/replaceLocation'
+import { closePage } from '../utils/pageSession'
 import { Bookmark } from './Bookmark'
 import { createContentComponentTests } from './__tests__/createContentComponentTests'
 import type { Bookmark as BookmarkType, TagCount } from '../types'
@@ -183,6 +184,24 @@ createContentComponentTests({
 
   afterEach(() => {
     vi.useRealTimers()
+  })
+
+  it('does not ask before unload on a closed page, and still asks on an open one', async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+    renderWithRouter(
+      <Bookmark
+        bookmark={mockBookmark}
+        tagSuggestions={mockTagSuggestions}
+        onSave={mockOnSave}
+        onClose={mockOnClose}
+      />
+    )
+    await user.type(screen.getByPlaceholderText('https://example.com'), 'edited')
+
+    const dispatchUnload = (): boolean => window.dispatchEvent(new Event('beforeunload', { cancelable: true }))
+    expect(dispatchUnload()).toBe(false)
+    act(() => closePage('signed-out'))
+    expect(dispatchUnload()).toBe(true)
   })
 
   it.each(['takeover', 'replacement failure'])('bypasses beforeunload only during confirmed deletion (%s)', async (outcome) => {

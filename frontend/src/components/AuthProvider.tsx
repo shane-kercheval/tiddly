@@ -1,15 +1,27 @@
 import { ClerkProvider, useAuth, useClerk, useUser } from '@clerk/clerk-react'
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, type ReactNode } from 'react'
+import { useCallback, useLayoutEffect, useMemo, useRef, type ReactNode } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { config, isDevMode } from '../config'
 import { setupAuthInterceptor } from '../services/api'
 import { useSessionExpiryStore } from '../stores/sessionExpiryStore'
 import { runAccountDeletedTeardown } from '../utils/accountDeletedTeardown'
 import { resetDeletionFeedbackSession } from '../utils/accountDeletionAttempt'
+import {
+  closePage,
+  DEV_USER_ID,
+  isPageClosed,
+  recordPageOwner,
+  setPageOwnerEmail,
+  trackSignOut,
+  usePageClosedReason,
+  usePageOwner,
+} from '../utils/pageSession'
 import { queryClient } from '../queryClient'
 import { toSafeReturnTo } from '../utils/returnTo'
 import { AuthSeamProvider } from './AuthSeamProvider'
+import { ClosedPageGate, ClosedPageScreen } from './ClosedPageScreen'
 import type { AuthActions } from '../hooks/useAuthActions'
+import type { AuthStatus } from '../hooks/useAuthStatus'
 
 /** Clerk may hand the router an absolute URL; compare and navigate path-relative. */
 function stripOrigin(to: string): string {
@@ -45,9 +57,34 @@ const DEV_STATUS = {
   isAuthenticated: true,
   isLoading: false,
   error: null,
-  userId: 'dev-user',
+  userId: DEV_USER_ID,
   userEmail: null,
 } as const
+
+// Clerk reports an account before the boundary has recorded it as the page owner.
+const AWAITING_OWNER_STATUS: AuthStatus = {
+  isAuthenticated: false,
+  isLoading: true,
+  error: null,
+  userId: null,
+  userEmail: null,
+}
+
+interface ClerkEmailSource {
+  id: string
+  primaryEmailAddress?: { emailAddress?: string } | null
+  emailAddresses?: { emailAddress?: string }[]
+}
+
+function accountEmail(user: ClerkEmailSource | null | undefined): string | null {
+  return user?.primaryEmailAddress?.emailAddress?.trim() || user?.emailAddresses?.[0]?.emailAddress?.trim() || null
+}
+
+/** Clerk's account, only once it is signed in: loading and a pending sign-up both report none. */
+function useSignedInUserId(): string | null {
+  const { isLoaded, isSignedIn, userId } = useAuth()
+  return isLoaded && isSignedIn && userId ? userId : null
+}
 
 // Applied to every prebuilt Clerk surface (sign-in/sign-up modals, the
 // session-expiry dialog's <SignIn>, <UserProfile />): brand-align with
@@ -82,13 +119,16 @@ const CLERK_APPEARANCE = {
  * pre-Clerk "log in, land in the app" behavior. A returnTo (sanitized here,
  * where it becomes a navigation target) overrides that.
  *
- * Session expiry keeps the query cache and parked requests for re-authentication.
- * Deliberate logout clears both.
+ * When the same account signs back in after its session expired, the query
+ * cache and held requests stay, and the held requests are sent. A different
+ * account and a deliberate logout both close the page (PageOwnerBoundary).
  */
 function AuthSeamProviderProd({ children }: AuthProviderProps): ReactNode {
   const { isLoaded, isSignedIn, sessionId, userId } = useAuth()
   const { user } = useUser()
   const clerk = useClerk()
+  const pageOwner = usePageOwner()
+  const signedInUserId = useSignedInUserId()
   const previousSessionId = useRef(sessionId)
 
   useLayoutEffect(() => {
@@ -116,13 +156,17 @@ function AuthSeamProviderProd({ children }: AuthProviderProps): ReactNode {
         }
       },
       logout: () => {
+        if (isPageClosed()) return
+        // First, so the request gate refuses at once and open editors write their drafts.
+        closePage('signed-out')
         resetDeletionFeedbackSession()
         queryClient.clear()
         useSessionExpiryStore.getState().reset()
         // Tell ProtectedRoute the coming signed-out transition is deliberate,
         // so it navigates instead of raising the expiry dialog.
         useSessionExpiryStore.getState().beginDeliberateLogout()
-        void clerk.signOut({ redirectUrl: window.location.origin })
+        // The exit loads / once this settles, either way.
+        trackSignOut(() => clerk.signOut({ redirectUrl: window.location.origin }))
       },
     }),
     [clerk],
@@ -134,10 +178,13 @@ function AuthSeamProviderProd({ children }: AuthProviderProps): ReactNode {
   // isLoading must drop when errored, or the loading branch would mask the
   // error screen forever (isLoaded never becomes true on a failed init).
   const initFailed = clerk.status === 'error'
+  // Until the boundary records the account as the page owner, no component may
+  // act as it: the request gate would refuse its token.
+  const awaitingOwner = signedInUserId !== null && pageOwner.userId === null
 
   return (
     <AuthSeamProvider
-      status={{
+      status={awaitingOwner ? AWAITING_OWNER_STATUS : {
         isAuthenticated: isSignedIn ?? false,
         isLoading: !isLoaded && !initFailed,
         error: initFailed
@@ -151,6 +198,40 @@ function AuthSeamProviderProd({ children }: AuthProviderProps): ReactNode {
       {children}
     </AuthSeamProvider>
   )
+}
+
+/**
+ * Keeps one loaded page for one account. The first account that signs in
+ * becomes the page owner. Another account closes the page: the render that
+ * first has its ID shows the neutral screen instead of `children`, so nothing
+ * of the owner's renders under it, and a new document loads for it.
+ * Whether `children` render follows the page owner, never Clerk's current user:
+ * the owner signed out or Clerk loading keeps the page as it is.
+ */
+function PageOwnerBoundary({ children }: AuthProviderProps): ReactNode {
+  const signedInUserId = useSignedInUserId()
+  const { user } = useUser()
+  const owner = usePageOwner()
+  const closedReason = usePageClosedReason()
+  const accountChanged = owner.userId !== null && signedInUserId !== null && signedInUserId !== owner.userId
+  const signedInEmail = user && user.id === signedInUserId ? accountEmail(user) : null
+
+  useLayoutEffect(() => {
+    if (isPageClosed()) return
+    if (accountChanged) {
+      closePage('account-changed')
+      // In this commit, so no list of the owner's survives it, including in React Query Devtools.
+      queryClient.clear()
+      return
+    }
+    if (signedInUserId === null) return
+    recordPageOwner(signedInUserId)
+    setPageOwnerEmail(signedInEmail)
+  }, [accountChanged, signedInUserId, signedInEmail])
+
+  const reason = closedReason ?? (accountChanged ? 'account-changed' : null)
+  if (reason !== null) return <ClosedPageScreen reason={reason} />
+  return children
 }
 
 /**
@@ -168,7 +249,8 @@ function AuthInterceptorSetup({ children }: AuthProviderProps): ReactNode {
     runAccountDeletedTeardown({ targetUserId, clerk })
   }, [clerk])
 
-  useEffect(() => {
+  // A layout effect, so the registration exists before any child's passive effect sends a request.
+  useLayoutEffect(() => {
     if (isDevMode) return undefined
     return setupAuthInterceptor(
       (options) => getToken(options),
@@ -193,7 +275,7 @@ export function AuthProvider({ children }: AuthProviderProps): ReactNode {
   if (isDevMode) {
     return (
       <AuthSeamProvider status={DEV_STATUS} actions={DEV_ACTIONS}>
-        {children}
+        <ClosedPageGate>{children}</ClosedPageGate>
       </AuthSeamProvider>
     )
   }
@@ -209,16 +291,19 @@ export function AuthProvider({ children }: AuthProviderProps): ReactNode {
       // an actual navigate() there would needlessly trip the unsaved-changes
       // blocker (caught live in the M3 rehearsal). Note: these functions are
       // registered inside clerk-js once at initialization — changes here need
-      // a full page reload, not just HMR.
+      // a full page reload, not just HMR. A closed page drops Clerk's
+      // navigation: its exit performs the one document load itself.
       routerPush={(to: string) => {
-        if (!isSameLocation(to)) navigate(stripOrigin(to))
+        if (!isPageClosed() && !isSameLocation(to)) navigate(stripOrigin(to))
       }}
       routerReplace={(to: string) => {
-        if (!isSameLocation(to)) navigate(stripOrigin(to), { replace: true })
+        if (!isPageClosed() && !isSameLocation(to)) navigate(stripOrigin(to), { replace: true })
       }}
     >
       <AuthInterceptorSetup>
-        <AuthSeamProviderProd>{children}</AuthSeamProviderProd>
+        <PageOwnerBoundary>
+          <AuthSeamProviderProd>{children}</AuthSeamProviderProd>
+        </PageOwnerBoundary>
       </AuthInterceptorSetup>
     </ClerkProvider>
   )
