@@ -56,7 +56,7 @@ Do this first:
 
 ## Open decisions
 
-None are open. Shane answered all six on 2026-12-08, and his answers are items 5 to 10 under "Decided".
+None are open. Shane's answers are items 5 to 14 under "Decided".
 
 ## Decided
 
@@ -74,6 +74,10 @@ Who decided each item is marked. Items decided by Shane or the orchestrator are 
 8. **This fix gets no entry in `frontend/src/content/data/changelog.json`.**
 9. **Log out signs out at once, and each editor with unsaved changes writes its draft first.** Log out does not ask for confirmation when an editor has unsaved changes.
 10. **Nothing carries a deliberate sign-out into the next page.** After a sign-out, Back to an app URL shows what any signed-out visitor to that URL sees, which is the landing page with the sign-in prompt open. Storing the `deliberateLogout` flag so that Back shows the plain landing page, as it does today, was not chosen.
+11. **The sign-out screen offers "Go to the home page" only after Clerk's sign-out settles.** When it has not settled after 10 seconds, the screen adds "Sign-out is taking longer than expected and has not been confirmed. You may still be signed in on this browser." and a "Leave anyway" link. Milestone 1, step 8 has the screen's states.
+12. **The draft key in `Note.tsx` and `Prompt.tsx` is fixed in this pull request, as its own commit with its own review.** Milestone 1, step 11.
+13. **The browser run may copy `.env` from the base branch's checkout into the builder's worktree, without printing its values, and may create four throwaway accounts on the development Clerk instance with Clerk `+clerk_test` email addresses.** The builder ends a session by signing out in a second tab or by clearing its own browser's Clerk cookies. Nothing is changed in the Clerk Dashboard.
+14. **Shane runs browser scenario 8 in Safari himself, after the builder's Chrome run passes.**
 
 **Orchestrator:**
 
@@ -95,6 +99,7 @@ Who decided each item is marked. Items decided by Shane or the orchestrator are 
 16. **Nobody who runs dev mode by setting `VITE_DEV_MODE=true` loses stored keys or drafts through this change.** The claim of Milestone 2 runs for `dev-user` in that case only. A build that is in dev mode only because its Clerk publishable key is missing records `dev-user` as the page owner and claims nothing. Reasons: the public landing page offers dev mode as the way to self-host without Clerk, and `dev-user` is the only account such a browser has. A deployment that loses its Clerk key also runs in dev mode (`README_DEPLOY.md` says so), and a claim there would move each visitor's unowned entries under `dev-user`, after which no real account could claim them.
 17. **An unowned AI configuration that appears after the claim never replaces a configuration the claimant already has stored, and one with no key and no model clears the claimant's keys.** The claimant adopts it only when it has none stored. Reason: a stored AI configuration carries no time, so the claim cannot tell an older one from a newer one. The two results to prevent are an older key replacing a key the person stored later, and a key the person cleared coming back. The cost is in Milestone 2's limitations.
 18. **The reading-mode memory stays shared between accounts, at its current key, with today's behavior.** `tiddly:reading-mode` holds item IDs and the time each was last used in reading mode, and nothing else. Reason: item IDs do not collide between accounts, so one account's entries never change what another account sees, and decision 11 leaves filter and collection IDs shared for the same reason. Account deletion keeps doing what it does today: the teardown removes the whole entry for the browser, for every account that used it.
+19. **A page is not covered from a Clerk listener, and a page that is already closed is not covered again.** The previous account's page, which was already on screen, stays visible from Clerk's switch until React's next render, normally a few milliseconds. Reason: that render replaces the page with the neutral screen, and in the window before it the request gate already refuses the new account's token, because it compares each token with an owner held outside React. A cover on a closed page adds nothing, because the neutral screen is already showing, and on a page that is signing out its reload would skip the wait for Clerk's sign-out.
 
 **This plan (overridable).** Each rests on the code read described under "What the code does today".
 
@@ -306,7 +311,7 @@ The flag's other effect today ends with this step (P5). Today a sign-out stays i
 - Compare against the page owner, not `useAuthStatus().userId`. The live user ID is null while the owner is signed out behind the dialog, and a reader that lost its state then would drop the note it is showing.
 - `ProtectedRoute`'s `autoOpenSignIn` flag and its reader in `LandingPage` are exempt. The flag is written while nobody is signed in and is a boolean.
 - State with no stamp is ignored. That covers entries written before this release, so on the first reload after the release a detail page loses its `returnTo` and Close goes to `/app/content`. This happens once per old entry.
-- Make a new reader that bypasses the hook fail the build. A `no-restricted-syntax` rule in `eslint.config.js` is one way. Match only a `.state` read on a location object and a `state` destructured from `useLocation()`, so that `useState` and store calls are untouched. Give the rule its own config block: the existing `no-restricted-imports` block has an `ignores` list for the Clerk exception files, and this rule should not inherit it. If the rule is not a few lines, say so in the report instead of skipping it silently.
+- Make the common ways of reading navigation state outside the hook fail the build. A `no-restricted-syntax` rule in `eslint.config.js` is one way. Match only a `.state` read on a location object and a `state` destructured from `useLocation()`, so that `useState` and store calls are untouched. A syntactic rule does not catch a renamed copy of the location object, such as `const loc = useLocation(); loc.state`. Give the rule its own config block: the existing `no-restricted-imports` block has an `ignores` list for the Clerk exception files, and this rule should not inherit it. If the rule is not a few lines, say so in the report instead of skipping it silently.
 
 With this, `NoteDetail` and `PromptDetail` fetch the item when the stamp is not the page owner's, and the backend answers 404 for another account's item.
 
@@ -356,13 +361,17 @@ The heading stays exactly "Your session expired". Three tests in `SessionExpired
 - With the owner's email: "Sign back in as **ada@example.com** to continue. Your work is saved as a draft, and any pending save will finish automatically. If you sign in with a different account, this page closes and the pending save is not sent."
 - With no email: "Sign back in with the same account to continue. Your work is saved as a draft, and any pending save will finish automatically. If you sign in with a different account, this page closes and the pending save is not sent."
 
-The neutral screens, each normally on screen for under a second:
+The neutral screens, each normally on screen for under a second (Shane's decisions 5 and 11):
 
 | Reason the page closed | Text | Link or control |
 |---|---|---|
 | Account changed | "Switching accounts..." | "Continue to Tiddly" |
-| Signed out | "Signing out..." | "Go to the home page" |
+| Signed out, while Clerk's sign-out has not settled | "Signing out..." | None |
+| Signed out, after Clerk's sign-out has settled, whether it succeeded or failed | "Signing out..." | "Go to the home page" |
+| Signed out, with Clerk's sign-out still not settled after 10 seconds | "Signing out..." and, under it, "Sign-out is taking longer than expected and has not been confirmed. You may still be signed in on this browser." | "Leave anyway" |
 | Set aside by the browser | "Reloading..." | "Reload Tiddly" |
+
+Both sign-out links go to `/`. The sign-out screen offers no way to leave before Clerk's sign-out settles, because leaving can abort Clerk's sign-out request and keep the session. When the sign-out settles after the 10 seconds, "Go to the home page" replaces the warning and "Leave anyway". "Leave anyway" leaves without waiting, so its text says the person may still be signed in.
 
 The label is the owner's primary email, falling back to the first email address as `DeleteAccountPage`'s `accountEmail` does. Capture it while the owner is signed in and keep it in page memory only (P9). Do not fall back to a name or username: only the email identifies the account to the person signing in. `SessionExpiryGuard` keeps its own resume effect. It needs no identity check, because the boundary unmounts it in the render that first has B, and the gate refuses anything it could replay.
 
@@ -388,6 +397,24 @@ In this milestone, change the deletion files in one way only: `runAccountDeleted
 **10. Dev mode.**
 
 `isDevMode` (`config.ts`) is true in two cases: `VITE_DEV_MODE` is `'true'`, or `VITE_CLERK_PUBLISHABLE_KEY` is missing or empty. In both there is no Clerk and no token. `main.tsx` records `dev-user` as the page owner before it renders, through the same function the boundary's layout effect calls, so `usePageOwner()` and navigation state work as they do for any owner (P10). `AuthInterceptorSetup` still registers nothing in dev mode, the interceptors pass everything through on an open page (step 2), no account can change, and `logout()` stays a no-op. Milestone 2 tells the two cases apart when it claims (Milestone 2, step 3). Decide dev mode from `isDevMode` only, and only in files the test setup does not load: `main.tsx`, `AuthProvider.tsx`, and `services/api.tsx`. A missing token in production mode must never select this path.
+
+**11. Take the draft key from the item the form shows, in `Note.tsx` and `Prompt.tsx`. Not built yet.** This step is its own commit with its own review (Shane's decision 12).
+
+What is wrong: `Note.tsx` passes `draftKey('note', note?.id ?? 'new')` to `useDraftAutosave`, so the key changes in the render in which the `note` prop changes. The form (`original` and `current`) changes one render later, because the effect that resets it for a switch from an edited note to New Note runs after that render. For one render the hook sees the new-note key with the edited note's dirty form, and in the next render the same key with a clean form, so its branch for a form that has returned to clean removes the stored draft at the new-note key. A switch from an edited note to New Note therefore deletes a stored new-note draft. The hook read that draft into memory when the key changed, so the draft prompt still offers it, and the text is lost if the person leaves New Note without restoring it. If the page closes in the one render between, step 7's close-time write would store the edited note's text under the new-note key. No test or browser run has reached that case. `Prompt.tsx` has the same code with `prompt`. `Bookmark.tsx` is not affected, because `BookmarkDetail` mounts a new `Bookmark` for each item (`key={bookmark?.id ?? 'new'}`), so its form and its key change in the same render.
+
+The change:
+
+- `Note.tsx` keeps the ID of the note the form shows in state, next to `original` and `current`, starting from `note?.id`, and builds the draft key from it: `draftKey('note', <that ID> ?? 'new')`.
+- Each update that replaces the form sets that ID in the same update. `syncStateFromNote` sets it to the note's ID, and the effect that resets the form to create mode sets it to none. React renders state updates made in one effect together, so the hook receives the new key and the new form in the same render.
+- Updates that change the form without replacing it, such as typing or a save's `setOriginal`, leave the ID as it is.
+- `Prompt.tsx` gets the same change, in `syncStateFromPrompt` and its reset to create mode. `useDraftAutosave.ts` does not change.
+- On the first save of a new note, the sync effect calls `syncStateFromNote` without resetting the editor, so the key moves from the new-note key to the note's ID in the same render as the form, and the editor keeps its cursor and undo history as it does today.
+
+Tests, written first in `components/Note.test.tsx` and repeated for prompts in `components/Prompt.test.tsx`:
+
+- With a stored new-note draft, edit a note, let the interval write its draft, and switch the same editor to New Note. Afterward both stored drafts are still in storage, unchanged, and the draft prompt offers the new-note draft. This fails today, because the new-note draft is removed.
+- The first save of a new note: type in New Note, save, and render the created note with `fromCreate`. The content editor's element is the same node before and after, and the form keeps the typed text. The tests replace the editor with a mock (`vi.mock('./CodeMirrorEditor')`), so this checks that the editor is not mounted again, which is what keeps the cursor and the undo history. In the browser run, check the cursor and undo history themselves after a first save.
+- The existing switch test, `keeps an edited note's draft when the same editor switches to New Note and the page then closes`, keeps its assertions.
 
 **Where the reasons go.** One clause in a comment at the line each rule constrains, for example why the set-aside reload leaves `history.state` alone. The alternatives and the argument go in the commit message and the pull request description, not in the code.
 
@@ -432,6 +459,7 @@ Closing and sign-out:
 
 - Account change: held requests are rejected with their original errors. `replaceLocation` is called once with `/app/content`, only after a fixture's `beforeunload` listener has been removed, and `history.state` is the same before and after. The neutral screen has a link to `/app/content`.
 - Sign-out: requests are refused as soon as `logout()` is called. `signOut` is called with `{ redirectUrl: window.location.origin }` as the existing test asserts. `replaceLocation('/')` is called after `signOut` resolves, and after it rejects, and in both cases only after a fixture's `beforeunload` listener has been removed, including when `signOut` settles before React commits. `logout()` on a closed page does nothing. A Clerk navigation request on a closed page does not reach React Router.
+- The sign-out screen: no link while Clerk's sign-out is pending; "Go to the home page" once it resolves and once it rejects; after 10 seconds still pending, the warning and "Leave anyway" with no call to `replaceLocation`; and "Go to the home page" in place of both when the sign-out settles after that. A page restored from the browser's cache that sign-out closed calls `replaceLocation('/')` only after the sign-out settles, and a page whose exit and restore both wait on the same sign-out leaves once per visit.
 - A dirty editor's `beforeunload` handler does not ask on a closed page, and still asks on an open one.
 - `logout()` still sets the in-memory `deliberateLogout` flag and writes nothing to `sessionStorage`.
 - Set aside: `pagehide` with `persisted` true on an owned page closes it, resets the title, sets the attribute on `<html>`, and adds the static element with the cover's attribute. A `pagehide` event with no `persisted`, and one on a page with no owner, do nothing. A later `pageshow` calls the reload, with `persisted` true and with `persisted` false, and again on a second `pageshow`, and `history.state` is the same before and after each. The static element's control does the same. `pageshow` with `persisted` true on a page closed by an account change calls `replaceLocation` again. The CSS rule is checked in browser scenario 8, because jsdom does not load `index.css`.
@@ -478,7 +506,7 @@ Navigation state, the dialog, deletion, and dev mode:
 5. **Sign-out, then Back.** As A, visit two app pages and sign out. Press Back. Expected: a document request for the earlier app URL, and then what a signed-out visitor to that URL sees, which is the landing page with the sign-in prompt open. Nothing of A's is on screen. If the browser restores the closed document instead, the Network panel shows a document request for `/` and none for the app URL. Expected then: the "Signing out..." screen, and after it the landing page at `/` with no sign-in prompt, because a restored closed page runs its exit again (step 6). Report which of the two happened. Close the prompt and type an app URL such as `/app/settings/general` in the same tab. Expected: the sign-in prompt, and after sign-in, that page. The two pages matter because the sign-out replaces the current history entry, so Back needs an earlier app entry to land on.
 6. **Back to A's note after an account change.** As A, create a note, so that its history entry carries the note, and close it to return to the list. End A's session, sign in as B through the dialog, and press Back until the URL is A's note. Expected: "This note does not exist", never A's note. A has to leave the note first because the account change replaces the current history entry.
 7. **Two tabs.** With A signed in on two tabs, sign out on tab 2 and sign in there as B. Record what tab 1 shows and when, and then use tab 1. Expected: tab 1 never sends anything as B and never shows B's data inside A's page. It either shows the dialog naming A or closes and loads `/app/content` as B.
-8. **A page the browser set aside.** Record whether Chrome reports the app page as eligible. In every part below, record the `persisted` value of the `pageshow` event that fires on return, for example with a listener added in the console before leaving. A part counts as a cache restore only when the value is `true`.
+8. **A page the browser set aside.** Run every part below in Chrome. Shane runs it again in Safari, which also keeps pages for Back, after the Chrome run passes (his decision 14). Record whether Chrome reports the app page as eligible. In every part, in each browser, record the `persisted` value of the `pageshow` event that fires on return, for example with a listener added in the console before leaving. A part counts as a cache restore in that browser only when the value is `true`.
    - As A, open a note, add a fragment such as `#x` to the URL, and open one of the app's modals or dropdowns. In the console, add a `pageshow` listener that appends an element with visible text to `document.body`. Type another site's URL in the same tab. In a second tab, sign out and sign in as B. Return to the first tab and press Back. Expected: A's note, lists, modal, and tab title are not shown, not even briefly, and neither is the element the listener added. The Network panel shows a new document request, the URL keeps its fragment, and the page loads as B.
    - Repeat without changing accounts. Expected: A's page loads again and shows A's note.
    - Repeat, signing out in the second tab and not signing in. Expected: on Back, nothing of A's is shown, and the page loads signed out, which shows the landing page with the sign-in prompt for that URL.
