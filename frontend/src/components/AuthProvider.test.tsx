@@ -11,7 +11,9 @@ import { useAuthActions } from '../hooks/useAuthActions'
 import { queryClient } from '../queryClient'
 import { useAIStore } from '../stores/aiStore'
 import { useSessionExpiryStore } from '../stores/sessionExpiryStore'
+import { observeDeletionPage, runDeletionAttempt, useDeletionAttemptStore } from '../utils/accountDeletionAttempt'
 import { readReadingMode, writeReadingMode } from '../utils/readingModeCache'
+import { ClerkAPIResponseError } from '@clerk/shared/error'
 
 // The global setup (test/setup.ts) mocks the seam hooks module-wide; these
 // tests exist to verify the REAL seam bridge (seam call -> SDK call), so the
@@ -97,14 +99,18 @@ function SeamProbe(): ReactNode {
   )
 }
 
-function renderWithProbe(): void {
-  render(
+function probeTree(): ReactNode {
+  return (
     <MemoryRouter>
       <AuthProvider>
         <SeamProbe />
       </AuthProvider>
     </MemoryRouter>
   )
+}
+
+function renderWithProbe(): ReturnType<typeof render> {
+  return render(probeTree())
 }
 
 describe('AuthProvider', () => {
@@ -147,6 +153,132 @@ describe('AuthProvider', () => {
     await getAccessToken?.({ skipCache: true })
 
     expect(mockGetToken).toHaveBeenCalledWith({ skipCache: true })
+  })
+
+  describe('deletion feedback at the auth boundary', () => {
+    const account = { id: 'user_clerk123' }
+    const outcomes = [
+      { kind: 'failed', message: "You're offline." },
+      { kind: 'failed', message: 'Account deletion is disabled.' },
+      { kind: 'unconfirmed' },
+    ] as const
+
+    function setSession(sessionId: string | null): void {
+      vi.mocked(useAuth).mockReturnValue({
+        ...vi.mocked(useAuth)(), isSignedIn: sessionId !== null, sessionId, userId: sessionId ? account.id : null,
+      } as ReturnType<typeof useAuth>)
+    }
+
+    beforeEach(() => setSession('original-session'))
+
+    afterEach(() => {
+      useDeletionAttemptStore.setState(useDeletionAttemptStore.getInitialState(), true)
+      useSessionExpiryStore.setState(useSessionExpiryStore.getInitialState(), true)
+    })
+
+    it.each(outcomes)('clears a settled outcome on app logout (%o)', async (status) => {
+      useDeletionAttemptStore.setState({ current: { owner: Symbol(), userId: account.id, status } })
+      renderWithProbe()
+
+      await userEvent.click(screen.getByRole('button', { name: 'seam-logout' }))
+
+      expect(useDeletionAttemptStore.getState().current).toBeNull()
+    })
+
+    it.each(outcomes)('clears a settled outcome on fresh sign-in with the deletion page unmounted (%o)', (status) => {
+      useDeletionAttemptStore.setState({ current: { owner: Symbol(), userId: account.id, status } })
+      const { rerender } = renderWithProbe()
+      setSession(null)
+      rerender(probeTree())
+      setSession('fresh-session')
+      rerender(probeTree())
+
+      expect(useDeletionAttemptStore.getState().current).toBeNull()
+    })
+
+    it.each(['app logout and sign-in', 'in-place sign-in'])(
+      'keeps a sent request in flight across %s but drops its late refusal',
+      async (boundary) => {
+        const clerk = { user: account, addListener: () => () => {} }
+        let refuse!: (error: Error) => void
+        const deleteAccount = vi.fn(() => new Promise<void>((_resolve, reject) => { refuse = reject }))
+        const { rerender } = renderWithProbe()
+        const attempt = runDeletionAttempt({
+          target: { ...account, delete: deleteAccount },
+          clerk,
+          verify: (send) => send(),
+          pageLifetime: new AbortController().signal,
+        })
+        try {
+          if (boundary === 'app logout and sign-in') {
+            await userEvent.click(screen.getByRole('button', { name: 'seam-logout' }))
+            expect(useDeletionAttemptStore.getState().current?.status.kind).toBe('pending')
+          }
+          setSession(null)
+          rerender(probeTree())
+          setSession('fresh-session')
+          rerender(probeTree())
+          expect(useDeletionAttemptStore.getState().current?.status.kind).toBe('pending')
+          expect(useSessionExpiryStore.getState().deletionPending).toBe(true)
+        } finally {
+          refuse(new ClerkAPIResponseError('Account deletion is disabled.', { status: 403, data: [] }))
+          await attempt
+        }
+
+        expect(deleteAccount).toHaveBeenCalledOnce()
+        expect(useSessionExpiryStore.getState().deletionPending).toBe(false)
+        expect(useDeletionAttemptStore.getState().current).toBeNull()
+      },
+    )
+
+    it('does not publish a refusal after Clerk has replaced the session, even before React renders it', async () => {
+      const clerk = { user: account, session: { id: 'original-session' }, addListener: () => () => {} }
+      let refuse!: (error: Error) => void
+      const attempt = runDeletionAttempt({
+        target: { ...account, delete: () => new Promise<void>((_resolve, reject) => { refuse = reject }) },
+        clerk,
+        verify: (send) => send(),
+        pageLifetime: new AbortController().signal,
+      })
+
+      clerk.session = { id: 'fresh-session' }
+      refuse(new ClerkAPIResponseError('Account deletion is disabled.', { status: 403, data: [] }))
+      await attempt
+
+      expect(useSessionExpiryStore.getState().deletionPending).toBe(false)
+      expect(useDeletionAttemptStore.getState().current).toBeNull()
+    })
+
+    it('does not keep an old recovery screen when the user signs in again on the deletion page', async () => {
+      vi.useFakeTimers()
+      const page = new AbortController()
+      observeDeletionPage(page.signal)
+      const { rerender } = renderWithProbe()
+      const attempt = runDeletionAttempt({
+        target: { ...account, delete: vi.fn().mockRejectedValue(new Error('Response lost')) },
+        clerk: { user: account, addListener: () => () => {} },
+        verify: (send) => send(),
+        pageLifetime: page.signal,
+      })
+      try {
+        await vi.advanceTimersByTimeAsync(2000)
+        expect(useDeletionAttemptStore.getState().current?.status.kind).toBe('unconfirmed')
+        expect(useSessionExpiryStore.getState().deletionPending).toBe(true)
+        setSession(null)
+        rerender(probeTree())
+        setSession('fresh-session')
+        rerender(probeTree())
+        await vi.advanceTimersByTimeAsync(0)
+
+        expect(useDeletionAttemptStore.getState().current).toBeNull()
+        expect(useSessionExpiryStore.getState().deletionPending).toBe(false)
+        expect(mockReplaceLocation).not.toHaveBeenCalled()
+      } finally {
+        page.abort()
+        await attempt
+        vi.useRealTimers()
+      }
+    })
   })
 
   describe('account-deletion terminal teardown', () => {

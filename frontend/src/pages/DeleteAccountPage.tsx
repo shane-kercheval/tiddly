@@ -88,10 +88,11 @@ function SignedInDeleteAccountPage(): ReactNode {
   }
   const confirmationText = identityMatches ? confirmation.text : ''
   const confirmed = email !== null && confirmationText.trim().toUpperCase() === CONFIRMATION_WORD
-  const holdingThroughSignOut = attempt?.status.kind === 'pending' || attempt?.status.kind === 'unconfirmed'
+  const showThroughSignOut = attempt?.status.kind === 'pending' || attempt?.status.kind === 'unconfirmed' ||
+    (attempt?.status.kind === 'cancelled' && attempt.status.signedOut)
   const liveId = clerk.user?.id ?? null
   const status = attempt &&
-    (displayedId === attempt.userId || (displayedId === null && holdingThroughSignOut)) &&
+    (displayedId === attempt.userId || (displayedId === null && showThroughSignOut)) &&
     (liveId === null || liveId === attempt.userId) ? attempt.status : null
   const busy = status?.kind === 'pending'
   const error = status?.kind === 'failed' ? status.message
@@ -102,11 +103,6 @@ function SignedInDeleteAccountPage(): ReactNode {
     announcement = 'Deleting account...'
   } else if (status?.kind === 'cancelled') {
     announcement = status.message
-  } else if (status?.kind === 'taken-over') {
-    const outcomeText = status.result === 'deleted' ? `${status.targetEmail} was deleted.`
-      : status.result === 'refused' ? `${status.targetEmail} was not deleted by this attempt.`
-      : `Deletion of ${status.targetEmail} could not be confirmed.`
-    announcement = `${outcomeText} ${email ? `You are now signed in as ${email}.` : 'This tab switched accounts during deletion.'}`
   }
 
   useLayoutEffect(() => {
@@ -154,7 +150,7 @@ function SignedInDeleteAccountPage(): ReactNode {
         confirmationOwner.current?.userId !== user.id || confirmationOwner.current.email !== email ||
         clerk.user?.id !== user.id || accountEmail(clerk.user) !== email) return
 
-    void runDeletionAttempt({ target: user, targetEmail: email, clerk, verify, pageLifetime: lifetime })
+    void runDeletionAttempt({ target: user, clerk, verify, pageLifetime: lifetime })
   }
 
   if (status?.kind === 'unconfirmed') {
