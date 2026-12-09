@@ -1076,6 +1076,119 @@ describe('setupAuthInterceptor', () => {
     })
   })
 
+  describe("removing a deleted account's stored entries", () => {
+    const A_DRAFT = 'tiddly:u:userA:draft:note:new'
+    const A_AI = 'tiddly:u:userA:ai-config'
+    const B_DRAFT = 'tiddly:u:userB:draft:note:new'
+    const B_AI = 'tiddly:u:userB:ai-config'
+
+    beforeEach(() => {
+      localStorage.clear()
+      for (const key of [A_DRAFT, A_AI, B_DRAFT, B_AI]) localStorage.setItem(key, `value of ${key}`)
+      setPageOwnerForTests('userA')
+    })
+
+    function deletedResponse(sender: string | undefined, errorCode: string | undefined = 'account_deleted'): unknown {
+      return {
+        response: { status: 401, data: { error_code: errorCode } },
+        config: { headers: {}, ...(sender === undefined ? {} : { _senderUserId: sender }) },
+      }
+    }
+
+    function expectAEntriesRemovedAndBKept(): void {
+      expect(localStorage.getItem(A_DRAFT)).toBeNull()
+      expect(localStorage.getItem(A_AI)).toBeNull()
+      expect(localStorage.getItem(B_DRAFT)).toBe(`value of ${B_DRAFT}`)
+      expect(localStorage.getItem(B_AI)).toBe(`value of ${B_AI}`)
+    }
+
+    it("removes the sender's entries on an open page where the sender is active, and tears down", async () => {
+      mockGetActiveUserId.mockReturnValue('userA')
+      setupAuthInterceptor(vi.fn(), mockOnAccountDeleted, mockGetActiveUserId)
+      const error = deletedResponse('userA')
+
+      await expect(getErrorHandler()?.(error)).rejects.toBe(error)
+
+      expectAEntriesRemovedAndBKept()
+      expect(mockOnAccountDeleted).toHaveBeenCalledExactlyOnceWith('userA')
+    })
+
+    it("removes the sender's entries when another account is active, and does not tear down", async () => {
+      mockGetActiveUserId.mockReturnValue('userB')
+      setupAuthInterceptor(vi.fn(), mockOnAccountDeleted, mockGetActiveUserId)
+      const error = deletedResponse('userA')
+
+      await expect(getErrorHandler()?.(error)).rejects.toBe(error)
+
+      expectAEntriesRemovedAndBKept()
+      expect(mockOnAccountDeleted).not.toHaveBeenCalled()
+    })
+
+    it("removes the sender's entries on a closed page, leaves it closed, and does nothing else", async () => {
+      const getToken = vi.fn(async () => fakeJwt('userA'))
+      mockGetActiveUserId.mockReturnValue('userA')
+      setupAuthInterceptor(getToken, mockOnAccountDeleted, mockGetActiveUserId)
+      closePage('account-changed')
+      const error = deletedResponse('userA')
+
+      await expect(getErrorHandler()?.(error)).rejects.toBe(error)
+
+      expectAEntriesRemovedAndBKept()
+      expect(isPageClosed()).toBe(true)
+      expect(getToken).not.toHaveBeenCalled()
+      expect(mockOnAccountDeleted).not.toHaveBeenCalled()
+      expect(mockParkRequest).not.toHaveBeenCalled()
+    })
+
+    it("removes the sender's entries on a page with no registration, and does nothing else", async () => {
+      const evidence: string[] = []
+      const stopEvidence = accountDeletionEvidence.subscribe((userId) => { evidence.push(userId) })
+      const error = deletedResponse('userA')
+
+      try {
+        await expect(getErrorHandler()?.(error)).rejects.toBe(error)
+      } finally {
+        stopEvidence()
+      }
+
+      expectAEntriesRemovedAndBKept()
+      expect(mockOnAccountDeleted).not.toHaveBeenCalled()
+      expect(mockParkRequest).not.toHaveBeenCalled()
+      expect(evidence).toEqual([])
+    })
+
+    it("removes the sender's entries when the sender's deletion is in progress", async () => {
+      useSessionExpiryStore.setState({ deletingUserId: 'userA' })
+      setupAuthInterceptor(vi.fn(), mockOnAccountDeleted, mockGetActiveUserId)
+      const error = deletedResponse('userA')
+
+      await expect(getErrorHandler()?.(error)).rejects.toBe(error)
+
+      expectAEntriesRemovedAndBKept()
+    })
+
+    it.each([
+      { label: 'an account_deleted 401 with no known sender', error: deletedResponse(undefined) },
+      { label: 'a 401 with another error code', error: deletedResponse('userA', 'token_expired') },
+    ])("removes no account's entries for $label", async ({ error }) => {
+      setupAuthInterceptor(vi.fn(async () => null), mockOnAccountDeleted, mockGetActiveUserId)
+      mockParkRequest.mockRejectedValue(new Error('held'))
+
+      await expect(getErrorHandler()?.(error)).rejects.toBeDefined()
+
+      for (const key of [A_DRAFT, A_AI, B_DRAFT, B_AI]) expect(localStorage.getItem(key)).toBe(`value of ${key}`)
+    })
+
+    it('removes no entries in dev mode', async () => {
+      mockDevMode = true
+      const error = deletedResponse('userA')
+
+      await expect(getErrorHandler()?.(error)).rejects.toBe(error)
+
+      for (const key of [A_DRAFT, A_AI, B_DRAFT, B_AI]) expect(localStorage.getItem(key)).toBe(`value of ${key}`)
+    })
+  })
+
   describe('interceptor lifecycle', () => {
     it('keeps one interceptor of each kind across setups, and its cleanup leaves them refusing requests', async () => {
       const cleanup = setupAuthInterceptor(vi.fn(), mockOnAccountDeleted, mockGetActiveUserId)

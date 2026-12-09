@@ -3,6 +3,7 @@ import toast from 'react-hot-toast'
 import { config, isDevMode } from '../config'
 import { useSessionExpiryStore } from '../stores/sessionExpiryStore'
 import { accountDeletionEvidence } from '../utils/accountDeletionSignals'
+import { removeAccountEntries } from '../utils/accountStorage'
 import { getPageOwnerId, isPageClosed } from '../utils/pageSession'
 
 /**
@@ -103,6 +104,21 @@ function removeAuthorization(headers: InternalAxiosRequestConfig['headers'] | Re
   }
 }
 
+/** The account whose token the request carried, which the request gate stamps on it. */
+function senderOf(error: AxiosError): string | null {
+  return (error.config as { _senderUserId?: string | null } | undefined)?._senderUserId ?? null
+}
+
+/** Match the stable error code, not the human-readable detail. */
+function errorCodeOf(error: AxiosError): string | undefined {
+  return (error.response?.data as { error_code?: string } | undefined)?.error_code
+}
+
+/** The sender of an `account_deleted` response, or null when the response is not one or has no known sender. */
+function accountDeletedSender(error: AxiosError): string | null {
+  return errorCodeOf(error) === 'account_deleted' ? senderOf(error) : null
+}
+
 export interface PolicyVersions {
   privacy_policy_version: string
   terms_of_service_version: string
@@ -160,13 +176,16 @@ api.interceptors.response.use(
     return response
   },
   async (error: AxiosError) => {
+    const deletedSender = error.response?.status === 401 && !isDevMode ? accountDeletedSender(error) : null
+    // Before every other check, on a closed page and during the sender's own deletion too: the server's account_deleted
+    // proves that deletion, and the removal touches only the sender's entries.
+    if (deletedSender !== null) removeAccountEntries(deletedSender)
     if (isPageClosed()) return Promise.reject(error)
     if (error.response?.status === 401 && !isDevMode) {
       const current = registration
       if (!current) return Promise.reject(error)
-      const sender = (error.config as { _senderUserId?: string | null } | undefined)?._senderUserId ?? null
-      // Match the stable error code, not the human-readable detail.
-      const errorCode = (error.response.data as { error_code?: string } | undefined)?.error_code
+      const sender = senderOf(error)
+      const errorCode = errorCodeOf(error)
       if (sender !== null && sender === useSessionExpiryStore.getState().deletingUserId) {
         if (errorCode === 'account_deleted') accountDeletionEvidence.publish(sender)
         return Promise.reject(error)

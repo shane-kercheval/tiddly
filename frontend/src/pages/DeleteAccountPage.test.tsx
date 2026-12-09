@@ -15,6 +15,7 @@ import { useDeletionAttemptStore } from '../utils/accountDeletionAttempt'
 import { accountDeletionEvidence } from '../utils/accountDeletionSignals'
 import { setPageOwnerForTests } from '../utils/pageSession'
 import { readReadingMode, writeReadingMode } from '../utils/readingModeCache'
+import { aiConfigRows, storedAIConfig } from '../test/aiConfigStorage'
 import { AccountDeleted } from './AccountDeleted'
 import { DeleteAccountPage } from './DeleteAccountPage'
 
@@ -892,13 +893,14 @@ describe('DeleteAccountPage', () => {
       )
     }
 
-    function expectClosedForBWithoutTeardown(): void {
+    /** A's draft stays until A's deletion is confirmed, which removes it even after B took over. */
+    function expectClosedForBWithoutTeardown(aDraft: 'stored' | 'removed' = 'stored'): void {
       expect(screen.getByText('Switching accounts...')).toBeInTheDocument()
       expect(screen.queryByText('alice@example.com')).not.toBeInTheDocument()
       expect(screen.queryByText('bob@example.com')).not.toBeInTheDocument()
       expect(replaceLocation).toHaveBeenCalledExactlyOnceWith('/app/content')
       expect(signOut).not.toHaveBeenCalled()
-      expect(localStorage.getItem(draftKey)).toBe('draft')
+      expect(localStorage.getItem(draftKey)).toBe(aDraft === 'stored' ? 'draft' : null)
       expect(useAIStore.getState().useCaseConfigs.suggestions.apiKey).toBe('key-of-userA')
       expect(useSessionExpiryStore.getState().deletionConfirmation).toBeNull()
     }
@@ -909,6 +911,9 @@ describe('DeleteAccountPage', () => {
     })
 
     it("closes the page and sends B to /app/content while A's deletion is pending", async () => {
+      const storedAIOfB = storedAIConfig(aiConfigRows({ suggestions: { apiKey: 'key-of-userB', model: null } }))
+      localStorage.setItem('tiddly:u:userB:draft:note:fixture', 'draft of userB')
+      localStorage.setItem('tiddly:u:userB:ai-config', storedAIOfB)
       const resolveDelete = holdDelete(accountA)
       const { rerender } = render(boundaryTree())
       confirmWith()
@@ -921,7 +926,9 @@ describe('DeleteAccountPage', () => {
       expectClosedForBWithoutTeardown()
 
       await act(async () => { resolveDelete() })
-      expectClosedForBWithoutTeardown()
+      expectClosedForBWithoutTeardown('removed')
+      expect(localStorage.getItem('tiddly:u:userB:draft:note:fixture')).toBe('draft of userB')
+      expect(localStorage.getItem('tiddly:u:userB:ai-config')).toBe(storedAIOfB)
     })
 
     it("closes the page and sends B to /app/content while A's recovery screen is showing", async () => {
@@ -1007,6 +1014,34 @@ describe('DeleteAccountPage', () => {
     expect(signOut).not.toHaveBeenCalled()
     expect(clearQueryCache).not.toHaveBeenCalled()
     expect(isLeavingDeletedAccount()).toBe(false)
+    expect(router.state.location.pathname).toBe('/app/delete-account')
+  })
+
+  it("removes A's stored entries and leaves B's when A's deletion is confirmed after B took over, without teardown", async () => {
+    const storedAI = storedAIConfig(aiConfigRows({ suggestions: { apiKey: 'fake-key', model: null } }))
+    localStorage.setItem(draftKey, 'draft')
+    localStorage.setItem('tiddly:u:userA:ai-config', storedAI)
+    localStorage.setItem('tiddly:u:userB:draft:note:fixture', 'draft of userB')
+    localStorage.setItem('tiddly:u:userB:ai-config', storedAI)
+    const resolve = holdDelete(accountA)
+    const router = dataRouter()
+    const tree = (): ReactNode => <WithClerk><RouterProvider router={router} /></WithClerk>
+    const { rerender } = render(tree())
+
+    confirmWith()
+    await act(async () => {
+      switchIdentity(fixtureUser('userB', 'bob@example.com'))
+      rerender(tree())
+      resolve()
+    })
+
+    expect(useSessionExpiryStore.getState()).toMatchObject({ deletionPending: false, deletingUserId: 'userA' })
+    expect(localStorage.getItem(draftKey)).toBeNull()
+    expect(localStorage.getItem('tiddly:u:userA:ai-config')).toBeNull()
+    expect(localStorage.getItem('tiddly:u:userB:draft:note:fixture')).toBe('draft of userB')
+    expect(localStorage.getItem('tiddly:u:userB:ai-config')).toBe(storedAI)
+    expect(clearQueryCache).not.toHaveBeenCalled()
+    expect(replaceLocation).not.toHaveBeenCalled()
     expect(router.state.location.pathname).toBe('/app/delete-account')
   })
 
