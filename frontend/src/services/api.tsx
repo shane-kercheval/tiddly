@@ -135,7 +135,7 @@ api.interceptors.request.use(
 
     const cfg = requestConfig as InternalAxiosRequestConfig & { _senderUserId?: string | null }
     if (!token) {
-      // The 401 retry writes a header before it calls api.request again; it must not leave unchecked.
+      // A retry carries the earlier attempt's header; it must not leave unchecked.
       removeAuthorization(requestConfig.headers)
       cfg._senderUserId = null
       return requestConfig
@@ -211,11 +211,8 @@ api.interceptors.response.use(
           if (sender !== null && sender === useSessionExpiryStore.getState().deletingUserId) {
             return Promise.reject(error)
           }
-          if (token) {
-            requestConfig.headers = requestConfig.headers ?? {}
-            requestConfig.headers.Authorization = `Bearer ${token}`
-            return api.request(requestConfig)
-          }
+          // The request gate fetches the token again and sets the header, so the retry carries only a checked token.
+          if (token) return api.request(requestConfig)
           // null token: no session to mint from - fall through to the expiry path
         } catch (error) {
           console.error('[Auth] Token refresh failed:', {

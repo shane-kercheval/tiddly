@@ -4,6 +4,7 @@ import { api, RequestRefusedError, setupAuthInterceptor } from './api'
 import { config } from '../config'
 import { useSessionExpiryStore } from '../stores/sessionExpiryStore'
 import { closePage, isPageClosed, setPageOwnerForTests } from '../utils/pageSession'
+import { accountDeletionEvidence } from '../utils/accountDeletionSignals'
 import toast from 'react-hot-toast'
 import { isValidElement } from 'react'
 
@@ -882,6 +883,21 @@ describe('setupAuthInterceptor', () => {
       expect(mockParkRequest).not.toHaveBeenCalled()
     })
 
+    it("sends the 401 retry with the owner's token that the request gate fetches for it", async () => {
+      setPageOwnerForTests('userA')
+      // Three tokens of A's, one per fetch: the first send, the refresh, and the gate's check of the retry.
+      const tokens = ['first', 'refresh', 'retry'].map((label) => fakeJwt('userA').replace(/sig$/, label))
+      const getToken = vi.fn(async (): Promise<string | null> => tokens[getToken.mock.calls.length - 1] ?? null)
+      setupAuthInterceptor(getToken, mockOnAccountDeleted, mockGetActiveUserId)
+      const adapter = unauthorizedOnceAdapter()
+
+      await expect(api.post('/notes/', { title: 'Note from A' }, { adapter })).resolves.toMatchObject({ status: 200 })
+
+      expect(getToken.mock.calls).toEqual([[], [{ skipCache: true }], []])
+      expect(adapter).toHaveBeenCalledTimes(2)
+      expect(authorizationOf(adapter, 1)).toBe(`Bearer ${tokens[2]}`)
+    })
+
     it("refuses the 401 retry when the refresh returns another account's token on the owner's open page", async () => {
       setPageOwnerForTests('userA')
       let active = 'userA'
@@ -890,39 +906,44 @@ describe('setupAuthInterceptor', () => {
         return Promise.resolve(fakeJwt(active))
       })
       setupAuthInterceptor(getToken, mockOnAccountDeleted, mockGetActiveUserId)
-      // Read at send time: the 401 handler writes the refreshed token into the same config object later.
-      const sent: unknown[] = []
-      const adapter: AxiosAdapter = async (config) => {
-        sent.push(config.headers.get('Authorization'))
-        if (sent.length === 1) throw new AxiosError('Unauthorized', undefined, config, undefined, respond(config, 401))
-        return respond(config)
-      }
+      const adapter = unauthorizedOnceAdapter()
 
       await expect(api.post('/notes/', { title: 'Note from A' }, { adapter })).rejects.toBeInstanceOf(RequestRefusedError)
 
       expect(isPageClosed()).toBe(false)
       expect(getToken).toHaveBeenCalledWith({ skipCache: true })
-      expect(sent).toEqual([`Bearer ${fakeJwt('userA')}`])
+      expect(adapter).toHaveBeenCalledOnce()
+      expect(authorizationOf(adapter)).toBe(`Bearer ${fakeJwt('userA')}`)
       expect(mockParkRequest).not.toHaveBeenCalled()
     })
 
-    it('refuses requests and rejects 401s untouched when nothing is registered', async () => {
+    it.each([
+      { deleting: null, label: 'no deletion in progress' },
+      { deleting: 'userA', label: "the sender's deletion in progress" },
+    ])('refuses requests and rejects 401s untouched when nothing is registered ($label)', async ({ deleting }) => {
       setPageOwnerForTests('userA')
-      useSessionExpiryStore.setState({ deletingUserId: 'userA' })
+      useSessionExpiryStore.setState({ deletingUserId: deleting })
+      const evidence: string[] = []
+      const stopEvidence = accountDeletionEvidence.subscribe((userId) => { evidence.push(userId) })
       const adapter = okAdapter()
 
-      await expect(api.get('/notes/', { adapter })).rejects.toBeInstanceOf(RequestRefusedError)
-      expect(adapter).not.toHaveBeenCalled()
+      try {
+        await expect(api.get('/notes/', { adapter })).rejects.toBeInstanceOf(RequestRefusedError)
+        expect(adapter).not.toHaveBeenCalled()
 
-      for (const errorCode of [undefined, 'account_deleted']) {
-        const error = {
-          response: { status: 401, data: { error_code: errorCode } },
-          config: { headers: {}, _senderUserId: 'userA' },
+        for (const errorCode of [undefined, 'account_deleted']) {
+          const error = {
+            response: { status: 401, data: { error_code: errorCode } },
+            config: { headers: {}, _senderUserId: 'userA' },
+          }
+          await expect(getErrorHandler()?.(error)).rejects.toBe(error)
         }
-        await expect(getErrorHandler()?.(error)).rejects.toBe(error)
+      } finally {
+        stopEvidence()
       }
       expect(mockParkRequest).not.toHaveBeenCalled()
       expect(mockOnAccountDeleted).not.toHaveBeenCalled()
+      expect(evidence).toEqual([])
     })
 
     it('keeps a later registration when an earlier cleanup runs', async () => {
