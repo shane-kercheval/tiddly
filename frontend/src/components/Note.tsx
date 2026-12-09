@@ -207,6 +207,8 @@ export function Note({
 
   const [original, setOriginal] = useState<NoteState>(getInitialState)
   const [current, setCurrent] = useState<NoteState>(getInitialState)
+  // The note the form shows. Set in the same update as the form, because the `note` prop changes one render earlier.
+  const [formNoteId, setFormNoteId] = useState<string | undefined>(note?.id)
   const [errors, setErrors] = useState<FormErrors>({})
   const [isModalOpen, setIsModalOpen] = useState(false)
   const [conflictState, setConflictState] = useState<ConflictState | null>(null)
@@ -251,6 +253,7 @@ export function Note({
     }
     setOriginal(newState)
     setCurrent(newState)
+    setFormNoteId(nextNote.id)
     setConflictState(null)
     clearNewItemsCache()
     if (resetEditor) {
@@ -306,6 +309,7 @@ export function Note({
     const freshState = getInitialState()
     setOriginal(freshState)
     setCurrent(freshState)
+    setFormNoteId(undefined)
     setErrors({})
     setConflictState(null)
     clearNewItemsCache()
@@ -347,12 +351,13 @@ export function Note({
     [current, original]
   )
 
-  // Draft autosave (plan M3 step 8): protects unsaved work against tab close,
-  // crash, power loss, and expired sessions. Keyed per item; 'new' covers a
-  // not-yet-created one. Cleared automatically when a save lands (isDirty
-  // falls false); a lingering draft surfaces as the restore prompt below.
+  // Draft autosave: protects unsaved work against tab close, crash, power loss,
+  // and expired sessions. Keyed by the note the form shows, so the key and the
+  // form change in the same render; 'new' covers a not-yet-created note.
+  // Cleared automatically when a save lands (isDirty falls false); a lingering
+  // draft surfaces as the restore prompt below.
   const { pendingDraft, restoreDraft, discardDraft, clearDraft } = useDraftAutosave<NoteState>({
-    storageKey: draftKey('note', note?.id ?? 'new'),
+    storageKey: draftKey('note', formNoteId ?? 'new'),
     current,
     isDirty,
     disabled: isReadOnly,

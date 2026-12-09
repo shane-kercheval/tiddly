@@ -6,7 +6,7 @@
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { act, screen, waitFor, fireEvent } from '@testing-library/react'
-import { useRef } from 'react'
+import { useLayoutEffect, useRef } from 'react'
 import userEvent from '@testing-library/user-event'
 import axios from 'axios'
 import { renderWithRouter } from '../test-utils'
@@ -179,6 +179,58 @@ createContentComponentTests({
     expect(dispatchUnload()).toBe(false)
     act(() => closePage('signed-out'))
     expect(dispatchUnload()).toBe(true)
+  })
+
+  it("keeps a stored new-prompt draft and the edited prompt's draft when the same editor switches to New Prompt", async () => {
+    const storedNewPromptDraft = JSON.stringify({
+      data: {
+        name: 'stored-new-prompt', title: '', description: '', content: 'Typed earlier', arguments: [], tags: [],
+        relationships: [], archivedAt: '', archivePreset: 'none',
+      },
+      savedAt: Date.now() - 60_000,
+    })
+    localStorage.setItem('tiddly:draft:prompt:new', storedNewPromptDraft)
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+    const props = { tagSuggestions: mockTagSuggestions, onSave: mockOnSave, onClose: mockOnClose }
+    const { rerender } = renderWithRouter(<Prompt prompt={mockPrompt} {...props} />)
+    await user.type(screen.getByPlaceholderText('prompt-name'), '-edited')
+    act(() => { vi.advanceTimersByTime(2100) })
+    const promptDraft = localStorage.getItem('tiddly:draft:prompt:prompt-1')
+    expect(JSON.parse(promptDraft ?? 'null')?.data.name).toBe('test-prompt-edited')
+
+    rerender(<Prompt prompt={undefined} {...props} />)
+
+    expect(localStorage.getItem('tiddly:draft:prompt:new')).toBe(storedNewPromptDraft)
+    expect(localStorage.getItem('tiddly:draft:prompt:prompt-1')).toBe(promptDraft)
+    act(() => closePage('signed-out'))
+    expect(localStorage.getItem('tiddly:draft:prompt:new')).toBe(storedNewPromptDraft)
+    expect(localStorage.getItem('tiddly:draft:prompt:prompt-1')).toBe(promptDraft)
+    await user.click(screen.getByRole('button', { name: 'Restore' }))
+    expect(screen.getByPlaceholderText('prompt-name')).toHaveValue('stored-new-prompt')
+  })
+
+  it("does not store the edited prompt's text as the new-prompt draft when the page closes in the render that switches to New Prompt", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+    const props = { tagSuggestions: mockTagSuggestions, onSave: mockOnSave, onClose: mockOnClose }
+    const { rerender } = renderWithRouter(<Prompt prompt={mockPrompt} {...props} />)
+    await user.type(screen.getByPlaceholderText('prompt-name'), '-edited')
+    const storedAtClose: { newPrompt?: string | null; prompt?: string | null } = {}
+    // A later sibling's layout effect runs after the editor's, before the editor's passive reset of the form.
+    function CloseInSwitchCommit(): null {
+      useLayoutEffect(() => {
+        closePage('signed-out')
+        storedAtClose.newPrompt = localStorage.getItem('tiddly:draft:prompt:new')
+        storedAtClose.prompt = localStorage.getItem('tiddly:draft:prompt:prompt-1')
+      }, [])
+      return null
+    }
+
+    rerender(<><Prompt prompt={undefined} {...props} /><CloseInSwitchCommit /></>)
+
+    expect(storedAtClose.newPrompt).toBeNull()
+    expect(JSON.parse(storedAtClose.prompt ?? 'null')?.data.name).toBe('test-prompt-edited')
+    expect(localStorage.getItem('tiddly:draft:prompt:new')).toBeNull()
+    expect(JSON.parse(localStorage.getItem('tiddly:draft:prompt:prompt-1') ?? 'null')?.data.name).toBe('test-prompt-edited')
   })
 
   it.each(['takeover', 'replacement failure'])('bypasses beforeunload only during confirmed deletion (%s)', async (outcome) => {

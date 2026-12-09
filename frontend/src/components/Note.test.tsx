@@ -6,7 +6,7 @@
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { act, screen, waitFor, fireEvent } from '@testing-library/react'
-import { useRef } from 'react'
+import { useLayoutEffect, useRef } from 'react'
 import userEvent from '@testing-library/user-event'
 import axios from 'axios'
 import { renderWithRouter } from '../test-utils'
@@ -191,6 +191,58 @@ describe('Note component - specific behaviors', () => {
 
     expect(localStorage.getItem('tiddly:draft:note:note-1')).toBe(noteDraft)
     expect(localStorage.getItem('tiddly:draft:note:new')).toBeNull()
+  })
+
+  it("keeps a stored new-note draft and the edited note's draft when the same editor switches to New Note", async () => {
+    const storedNewNoteDraft = JSON.stringify({
+      data: {
+        title: 'Stored new note', description: '', content: 'Typed earlier', tags: [], relationships: [],
+        archivedAt: '', archivePreset: 'none',
+      },
+      savedAt: Date.now() - 60_000,
+    })
+    localStorage.setItem('tiddly:draft:note:new', storedNewNoteDraft)
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+    const props = { tagSuggestions: mockTagSuggestions, onSave: mockOnSave, onClose: mockOnClose }
+    const { rerender } = renderWithRouter(<Note note={mockNote} {...props} />)
+    await user.type(screen.getByPlaceholderText('Note title'), ' edited')
+    act(() => { vi.advanceTimersByTime(2100) })
+    const noteDraft = localStorage.getItem('tiddly:draft:note:note-1')
+    expect(JSON.parse(noteDraft ?? 'null')?.data.title).toBe('Test Note edited')
+
+    rerender(<Note note={undefined} {...props} />)
+
+    expect(localStorage.getItem('tiddly:draft:note:new')).toBe(storedNewNoteDraft)
+    expect(localStorage.getItem('tiddly:draft:note:note-1')).toBe(noteDraft)
+    act(() => closePage('signed-out'))
+    expect(localStorage.getItem('tiddly:draft:note:new')).toBe(storedNewNoteDraft)
+    expect(localStorage.getItem('tiddly:draft:note:note-1')).toBe(noteDraft)
+    await user.click(screen.getByRole('button', { name: 'Restore' }))
+    expect(screen.getByPlaceholderText('Note title')).toHaveValue('Stored new note')
+  })
+
+  it("does not store the edited note's text as the new-note draft when the page closes in the render that switches to New Note", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+    const props = { tagSuggestions: mockTagSuggestions, onSave: mockOnSave, onClose: mockOnClose }
+    const { rerender } = renderWithRouter(<Note note={mockNote} {...props} />)
+    await user.type(screen.getByPlaceholderText('Note title'), ' edited')
+    const storedAtClose: { newNote?: string | null; note?: string | null } = {}
+    // A later sibling's layout effect runs after the editor's, before the editor's passive reset of the form.
+    function CloseInSwitchCommit(): null {
+      useLayoutEffect(() => {
+        closePage('signed-out')
+        storedAtClose.newNote = localStorage.getItem('tiddly:draft:note:new')
+        storedAtClose.note = localStorage.getItem('tiddly:draft:note:note-1')
+      }, [])
+      return null
+    }
+
+    rerender(<><Note note={undefined} {...props} /><CloseInSwitchCommit /></>)
+
+    expect(storedAtClose.newNote).toBeNull()
+    expect(JSON.parse(storedAtClose.note ?? 'null')?.data.title).toBe('Test Note edited')
+    expect(localStorage.getItem('tiddly:draft:note:new')).toBeNull()
+    expect(JSON.parse(localStorage.getItem('tiddly:draft:note:note-1') ?? 'null')?.data.title).toBe('Test Note edited')
   })
 
   it.each(['takeover', 'replacement failure'])('bypasses beforeunload only during confirmed deletion (%s)', async (outcome) => {
