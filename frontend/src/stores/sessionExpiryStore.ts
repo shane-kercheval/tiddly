@@ -1,4 +1,4 @@
-// Keep failed requests and in-memory editor state until re-authentication.
+// Keep editors mounted and park requests during session expiry. Track the deletion hold and confirmation across sign-out.
 import { create } from 'zustand'
 
 interface PendingRequest {
@@ -49,7 +49,7 @@ interface SessionExpiryActions {
   clearDeliberateLogout: () => void
   /** Called when re-auth succeeds: retry everything parked, in order. */
   resumeAll: () => void
-  /** Teardown still needs its sender guard while it rejects parked requests. */
+  /** Clear expiry and reject parked requests. Keep deletingUserId so late 401s from that account cannot open the expiry dialog. */
   reset: () => void
 }
 

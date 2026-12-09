@@ -292,7 +292,7 @@ describe('AuthProvider', () => {
     })
 
     /** Render and return the onAccountDeleted callback the interceptor was wired with. */
-    async function getOnAccountDeleted(): Promise<(sender: string | null) => void | Promise<void>> {
+    async function getOnAccountDeleted(): Promise<(sender: string | null) => void> {
       render(
         <MemoryRouter>
           <AuthProvider><div /></AuthProvider>
@@ -312,7 +312,7 @@ describe('AuthProvider', () => {
       } as ReturnType<typeof useClerk>)
 
       const onAccountDeleted = await getOnAccountDeleted()
-      await onAccountDeleted('userA')
+      onAccountDeleted('userA')
       expect(useSessionExpiryStore.getState().deletionConfirmation).toBeNull()
       expect(useSessionExpiryStore.getState().deliberateLogout).toBe(false)
       expect(queryClient.clear).not.toHaveBeenCalled()
@@ -320,7 +320,7 @@ describe('AuthProvider', () => {
       expect(mockNavigate).not.toHaveBeenCalled()
       expect(mockSignOut).not.toHaveBeenCalled()
 
-      await onAccountDeleted('userB')
+      onAccountDeleted('userB')
       expect(queryClient.clear).toHaveBeenCalledTimes(1)
       expect(mockReplaceLocation).toHaveBeenCalledExactlyOnceWith('/account-deleted')
       expect(mockNavigate).not.toHaveBeenCalled()
@@ -333,7 +333,7 @@ describe('AuthProvider', () => {
       writeReadingMode('note-x', true)
 
       const onAccountDeleted = await getOnAccountDeleted()
-      await onAccountDeleted(null)
+      onAccountDeleted(null)
 
       expect(mockReplaceLocation).toHaveBeenCalledExactlyOnceWith('/account-deleted')
       expect(mockNavigate).not.toHaveBeenCalled()
@@ -350,7 +350,7 @@ describe('AuthProvider', () => {
       })
 
       const onAccountDeleted = await getOnAccountDeleted()
-      await onAccountDeleted(null)
+      onAccountDeleted(null)
 
       expect(mockReplaceLocation).toHaveBeenCalledExactlyOnceWith('/account-deleted')
       expect(mockNavigate).not.toHaveBeenCalled()
@@ -358,7 +358,7 @@ describe('AuthProvider', () => {
     it('preserves the confirmation but no longer bypasses unload when replacement throws', async () => {
       mockReplaceLocation.mockImplementationOnce(() => { throw new Error('Navigation blocked') })
       const onAccountDeleted = await getOnAccountDeleted()
-      await onAccountDeleted(null)
+      onAccountDeleted(null)
 
       expect(mockSignOut).not.toHaveBeenCalled()
       expect(mockReplaceLocation).toHaveBeenCalledExactlyOnceWith('/account-deleted')
@@ -377,7 +377,7 @@ describe('AuthProvider', () => {
       vi.mocked(queryClient.clear).mockImplementationOnce(() => { exposedClerk.user = accountB })
 
       const onAccountDeleted = await getOnAccountDeleted()
-      await onAccountDeleted('userA')
+      onAccountDeleted('userA')
 
       expect(mockReplaceLocation).not.toHaveBeenCalled()
       expect(mockSignOut).not.toHaveBeenCalled()

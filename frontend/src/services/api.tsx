@@ -93,7 +93,7 @@ export interface PolicyVersions {
  */
 export function setupAuthInterceptor(
   getAccessToken: GetAccessTokenFn,
-  onAccountDeleted: (senderUserId: string | null) => void | Promise<void>,
+  onAccountDeleted: (senderUserId: string | null) => void,
   getActiveUserId: () => string | null,
 ): () => void {
   refreshPromise = null
@@ -147,7 +147,7 @@ export function setupAuthInterceptor(
           return Promise.reject(error)
         }
         if (errorCode === 'account_deleted') {
-          // A late response must not sign out a different or unverifiable active account.
+          // Cleanup clears shared browser data, so a stale response must not affect another signed-in account.
           const current = getActiveUserId()
           if (current !== null && sender !== current) {
             return Promise.reject(error)
@@ -156,7 +156,7 @@ export function setupAuthInterceptor(
             // Latch before invoking teardown so concurrent 401s cannot both start it.
             handledSubjects.add(sender)
             try {
-              await onAccountDeleted(sender)
+              onAccountDeleted(sender)
             } catch (err) {
               handledSubjects.delete(sender)
               console.warn(

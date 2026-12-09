@@ -1,5 +1,14 @@
 [
   {
+    "section": "Account",
+    "items": [
+      {
+        "question": "How do I delete my account?",
+        "answer": "In Settings, open **Account** and choose **Delete account**, or open the [Delete account page](/app/delete-account) directly. Deletion is permanent. It removes your sign-in and your bookmarks, notes, and prompt templates, including archived items and items in Trash. It also removes your tags, saved filters, collections, version history, and links between items. Personal access tokens and public share links stop working."
+      }
+    ]
+  },
+  {
     "section": "Navigation & Interaction",
     "items": [
       {

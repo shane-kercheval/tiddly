@@ -31,13 +31,13 @@ function safe(label: string, action: () => void): void {
 
 export function runAccountDeletedTeardown({
   targetUserId, clerk, anotherAccountTookOver,
-}: AccountDeletedTeardown): boolean {
+}: AccountDeletedTeardown): void {
   const isOtherAccount = (user: { id: string } | null | undefined): boolean =>
     user != null && user.id !== targetUserId
   let abandoned = false
   const canTearDown = (): boolean =>
     !abandoned && !anotherAccountTookOver?.() && !isOtherAccount(clerk.user)
-  if (!canTearDown()) return false
+  if (!canTearDown()) return
 
   const expiry = useSessionExpiryStore.getState()
   let confirmation = { leaving: true }
@@ -62,7 +62,7 @@ export function runAccountDeletedTeardown({
   })
   if (!canTearDown()) {
     stopObserving()
-    return false
+    return
   }
   window.addEventListener('pagehide', abandon, { once: true })
 
@@ -75,13 +75,13 @@ export function runAccountDeletedTeardown({
 
   if (!canTearDown()) {
     abandon()
-    return false
+    return
   }
 
   useSessionExpiryStore.setState({ deletionConfirmation: confirmation })
   if (!canTearDown()) {
     abandon()
-    return false
+    return
   }
   try {
     replaceLocation(ACCOUNT_DELETED_PATH)
@@ -89,10 +89,9 @@ export function runAccountDeletedTeardown({
     warn('replace-location', error)
     if (!canTearDown()) {
       abandon()
-      return false
+      return
     }
     confirmation = { ...confirmation, leaving: false }
     useSessionExpiryStore.setState({ deletionConfirmation: confirmation })
   }
-  return true
 }

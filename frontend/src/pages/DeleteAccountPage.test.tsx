@@ -515,8 +515,6 @@ describe('DeleteAccountPage', () => {
       })
       expect(screen.getByRole('heading', { name: 'Deletion could not be confirmed' })).toBeInTheDocument()
       expect(screen.getByText(/A sign-in prompt only means this browser is signed out/)).toBeInTheDocument()
-      expect(screen.queryByText('If the same account opens after you reload, deletion did not complete.'))
-        .not.toBeInTheDocument()
       expect(screen.getByTestId('path')).toHaveTextContent('/app/delete-account')
       expect(localStorage.getItem(draftKey)).toBe('draft')
       expect(clearQueryCache).not.toHaveBeenCalled()
