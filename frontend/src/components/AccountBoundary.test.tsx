@@ -49,10 +49,10 @@ const clerk = vi.hoisted(() => {
   }
   const token = (userId: string): string => `test.${btoa(JSON.stringify({ sub: userId }))}.test`
   // One identity for the life of the file, as Clerk's useCallback gives it.
-  const getToken = async (options?: { skipCache?: boolean }): Promise<string | null> => {
+  const getToken = vi.fn(async (options?: { skipCache?: boolean }): Promise<string | null> => {
     if (options?.skipCache && state.refresh) return state.refresh
     return state.isLoaded && !state.pendingSignUp && state.userId ? token(state.userId) : null
-  }
+  })
   const signOut = vi.fn(async (): Promise<void> => {})
   const instance = {
     get user() { return state.userId ? { id: state.userId } : null },
@@ -88,8 +88,9 @@ vi.mock('@clerk/clerk-react', () => ({
   },
   useClerk: () => clerk.instance,
   useSession: () => ({ session: null }),
+  // Clerk's useUser returns the user of a session with a pending task, which useAuth reports as signed out.
   useUser: () => ({
-    user: clerk.state.userId && clerk.state.isLoaded && !clerk.state.pendingSignUp
+    user: clerk.state.userId && clerk.state.isLoaded
       ? {
         id: clerk.state.userId,
         primaryEmailAddress: clerk.state.email && clerk.state.hasPrimaryEmail
@@ -425,7 +426,7 @@ describe('account boundary', () => {
       const { adapter, attempts } = recordingAdapter((attempt) => attempt === 1)
       const { unmount } = render(appTree(<div>Workspace</div>))
       const request = api.post('/notes/', { title: 'Note from A' }, { adapter })
-      await waitFor(() => expect(attempts).toHaveLength(1))
+      await waitFor(() => expect(clerk.getToken).toHaveBeenCalledWith({ skipCache: true }))
 
       unmount()
       refresh.resolve(clerk.token('userA'))
@@ -447,7 +448,7 @@ describe('account boundary', () => {
         const { adapter, attempts } = recordingAdapter((attempt) => attempt === 1)
         const { unmount } = render(appTree(<div>Workspace</div>))
         const request = api.post('/notes/', { title: 'Note from A' }, { adapter })
-        await waitFor(() => expect(attempts).toHaveLength(1))
+        await waitFor(() => expect(clerk.getToken).toHaveBeenCalledWith({ skipCache: true }))
 
         unmount()
         signInAs(active)

@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest'
 import { renderHook } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import { MemoryRouter } from 'react-router-dom'
-import { setPageOwnerForTests } from '../utils/pageSession'
+import { DEV_USER_ID, setPageOwnerForTests } from '../utils/pageSession'
 import { useOwnedLocationState, withPageOwner } from './useOwnedLocationState'
 
 function readState(state: unknown): unknown {
@@ -36,8 +36,8 @@ describe('navigation state stamped with the page owner', () => {
     expect(readState(state)).toBeUndefined()
   })
 
-  it('reads state written through the helper in dev mode, where main.tsx records dev-user', () => {
-    setPageOwnerForTests('dev-user')
+  it.each(['userA', DEV_USER_ID])('reads back state that the helper stamped for owner %s', (owner) => {
+    setPageOwnerForTests(owner)
     expect(readState(withPageOwner({ returnTo: '/app/content' }))).toEqual({ returnTo: '/app/content' })
   })
 })
