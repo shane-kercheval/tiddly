@@ -1,10 +1,11 @@
 import { ClerkProvider, useAuth, useClerk, useUser } from '@clerk/clerk-react'
-import { useCallback, useEffect, useMemo, type ReactNode } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, type ReactNode } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { config, isDevMode } from '../config'
 import { setupAuthInterceptor } from '../services/api'
 import { useSessionExpiryStore } from '../stores/sessionExpiryStore'
 import { runAccountDeletedTeardown } from '../utils/accountDeletedTeardown'
+import { resetDeletionFeedbackSession } from '../utils/accountDeletionAttempt'
 import { queryClient } from '../queryClient'
 import { toSafeReturnTo } from '../utils/returnTo'
 import { AuthSeamProvider } from './AuthSeamProvider'
@@ -81,14 +82,20 @@ const CLERK_APPEARANCE = {
  * pre-Clerk "log in, land in the app" behavior. A returnTo (sanitized here,
  * where it becomes a navigation target) overrides that.
  *
- * Deliberate logout owns ALL teardown (query-cache clear,
- * session-expiry state) — the session-expiry path must never do any of it
- * (plan M3 step 7: expiry may not destroy page state).
+ * Session expiry keeps the query cache and parked requests for re-authentication.
+ * Deliberate logout clears both.
  */
 function AuthSeamProviderProd({ children }: AuthProviderProps): ReactNode {
-  const { isLoaded, isSignedIn, userId } = useAuth()
+  const { isLoaded, isSignedIn, sessionId, userId } = useAuth()
   const { user } = useUser()
   const clerk = useClerk()
+  const previousSessionId = useRef(sessionId)
+
+  useLayoutEffect(() => {
+    if (!isLoaded) return
+    if (isSignedIn && previousSessionId.current !== sessionId) resetDeletionFeedbackSession()
+    previousSessionId.current = sessionId
+  }, [isLoaded, isSignedIn, sessionId])
 
   const actions = useMemo<AuthActions>(
     () => ({
@@ -109,6 +116,7 @@ function AuthSeamProviderProd({ children }: AuthProviderProps): ReactNode {
         }
       },
       logout: () => {
+        resetDeletionFeedbackSession()
         queryClient.clear()
         useSessionExpiryStore.getState().reset()
         // Tell ProtectedRoute the coming signed-out transition is deliberate,

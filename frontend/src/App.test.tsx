@@ -284,13 +284,12 @@ describe('App', () => {
     const clerk = {
       user: null as { id: string } | null,
       addListener: vi.fn(() => () => {}),
-      signOut: vi.fn().mockResolvedValue(undefined),
     }
     vi.mocked(replaceLocation).mockImplementationOnce(() => { throw new Error('Replacement blocked') })
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     try {
       await navigateBrowser(path)
-      await act(async () => { await runAccountDeletedTeardown({ targetUserId: 'userA', clerk }) })
+      act(() => { runAccountDeletedTeardown({ targetUserId: 'userA', clerk }) })
 
       expect(window.location.pathname).toBe(path)
       expect(screen.getByRole('heading', { name: 'Account deleted' })).toHaveFocus()
@@ -318,11 +317,10 @@ describe('App', () => {
         identityChanged = listener
         return stopListening
       },
-      signOut: vi.fn().mockResolvedValue(undefined),
     }
     try {
       await navigateBrowser('/')
-      await act(async () => { await runAccountDeletedTeardown({ targetUserId: 'userA', clerk }) })
+      act(() => { runAccountDeletedTeardown({ targetUserId: 'userA', clerk }) })
       expect(screen.getByRole('heading', { name: 'Account deleted' })).not.toHaveFocus()
       expect(useSessionExpiryStore.getState().deletionConfirmation).toEqual({ leaving: true })
 

@@ -373,6 +373,24 @@ describe('DeleteAccountPage', () => {
     expectNoTeardown(router.state.location.pathname)
   })
 
+  it('discards a late refusal if the user has left the page and signed out', async () => {
+    let refuse!: (error: Error) => void
+    vi.mocked(accountA.delete).mockImplementationOnce(() => new Promise((_resolve, reject) => { refuse = reject }))
+    const router = dataRouter()
+    render(<WithClerk><RouterProvider router={router} /></WithClerk>)
+    confirmWith()
+
+    await act(async () => router.navigate('/'))
+    await act(async () => {
+      switchIdentity(null)
+      refuse(clerkError('delete_self_disabled', 'Account deletion is disabled.'))
+    })
+
+    expect(useSessionExpiryStore.getState().deletionPending).toBe(false)
+    expect(useDeletionAttemptStore.getState().current).toBeNull()
+    expect(replaceLocation).not.toHaveBeenCalled()
+  })
+
   it.each([true, false])('cleans up when Clerk confirms after leaving the page (returns: %s)', async (returns) => {
     vi.useFakeTimers()
     let resolveDelete!: () => void
@@ -598,15 +616,16 @@ describe('DeleteAccountPage', () => {
       await vi.advanceTimersByTimeAsync(3000)
     })
 
-    expect(screen.getByRole('status')).toHaveTextContent('Deletion of alice@example.com could not be confirmed.')
+    expect(screen.getByRole('status')).toBeEmptyDOMElement()
     expect(screen.getByText('bob@example.com')).toBeInTheDocument()
     expect(confirmationInput()).toHaveValue('')
     expect(screen.queryByRole('heading', { name: 'Deletion could not be confirmed' })).not.toBeInTheDocument()
     expect(screen.getByTestId('path')).toHaveTextContent('/app/delete-account')
+    expect(useSessionExpiryStore.getState()).toMatchObject({ deletionPending: false, deletingUserId: null })
     expect(localStorage.getItem(draftKey)).toBe('draft')
   })
 
-  it("replaces A's recovery message with B's form and a notice when B signs in", async () => {
+  it("replaces A's recovery message with B's form without carrying over A's result", async () => {
     vi.useFakeTimers()
     vi.mocked(accountA.delete).mockRejectedValueOnce(new Error('Response lost'))
     localStorage.setItem(draftKey, 'draft')
@@ -620,9 +639,7 @@ describe('DeleteAccountPage', () => {
       rerender(memoryTree())
     })
 
-    expect(screen.getByRole('status')).toHaveTextContent(
-      'Deletion of alice@example.com could not be confirmed. You are now signed in as bob@example.com.',
-    )
+    expect(screen.getByRole('status')).toBeEmptyDOMElement()
     expect(screen.getByText('bob@example.com')).toBeInTheDocument()
     expect(confirmationInput()).toHaveValue('')
     expect(screen.getByRole('link', { name: 'Back to Account settings' })).toBeInTheDocument()
@@ -692,6 +709,23 @@ describe('DeleteAccountPage', () => {
     expect(useSessionExpiryStore.getState()).toMatchObject({ deletionPending: false, deletingUserId: null })
   })
 
+  it('releases the hold when leaving an open verification prompt and ignores late verification', async () => {
+    const router = dataRouter()
+    render(<WithClerk><RouterProvider router={router} /></WithClerk>)
+    const prompt = await triggerVerification(accountA)
+
+    await act(async () => router.navigate('/'))
+    expect(useSessionExpiryStore.getState()).toMatchObject({ deletionPending: false, deletingUserId: null })
+
+    await act(async () => router.navigate('/app/delete-account'))
+    expect(screen.getByRole('status')).toHaveTextContent('Verification was canceled. Your account was not deleted.')
+    expect(confirmationInput()).toBeEnabled()
+
+    await act(async () => prompt.afterVerification())
+    expect(accountA.delete).toHaveBeenCalledOnce()
+    expect(replaceLocation).not.toHaveBeenCalled()
+  })
+
   it('opens Clerk reverification and retries even if React no longer has the user', async () => {
     const { rerender } = render(memoryTree())
     const prompt = await triggerVerification(accountA)
@@ -739,9 +773,7 @@ describe('DeleteAccountPage', () => {
       rerender(memoryTree())
       prompt.afterVerification()
     })
-    expect(screen.getByRole('status')).toHaveTextContent(
-      'alice@example.com was not deleted by this attempt. You are now signed in as bob@example.com.',
-    )
+    expect(screen.getByRole('status')).toBeEmptyDOMElement()
     expect(screen.getByText('bob@example.com')).toBeInTheDocument()
     expectNoTeardown()
     expect(useSessionExpiryStore.getState().deletingUserId).toBeNull()
@@ -831,7 +863,7 @@ describe('DeleteAccountPage', () => {
     expect(useSessionExpiryStore.getState()).toMatchObject({
       deletionConfirmation: null, deliberateLogout: false, deletionPending: false, deletingUserId: 'userA',
     })
-    expect(screen.getByRole('status')).toHaveTextContent('alice@example.com was deleted. You are now signed in as bob@example.com.')
+    expect(screen.getByRole('status')).toBeEmptyDOMElement()
     expect(confirmationInput()).toHaveValue('')
     expect(signOut).not.toHaveBeenCalled()
     expect(clearQueryCache).not.toHaveBeenCalled()
@@ -995,7 +1027,7 @@ describe('DeleteAccountPage', () => {
     expect(screen.queryByText('Account deletion is disabled.')).not.toBeInTheDocument()
   })
 
-  it('removes the takeover notice when the tab switches again', async () => {
+  it('does not carry an old attempt across successive account switches', async () => {
     vi.useFakeTimers()
     const resolve = holdDelete(accountA)
     const { rerender } = render(memoryTree())
@@ -1006,14 +1038,15 @@ describe('DeleteAccountPage', () => {
       resolve()
       await vi.advanceTimersByTimeAsync(3000)
     })
-    expect(screen.getByRole('status')).toHaveTextContent('You are now signed in as bob@example.com.')
+    expect(screen.getByRole('status')).toBeEmptyDOMElement()
 
     await act(async () => {
       switchIdentity(fixtureUser('userC', 'charlie@example.com'))
       rerender(memoryTree())
     })
     expect(screen.getByText('charlie@example.com')).toBeInTheDocument()
-    expect(screen.queryByText(/You are now signed in as bob@example.com/)).not.toBeInTheDocument()
+    expect(screen.getByRole('status')).toBeEmptyDOMElement()
+    expect(confirmationInput()).toBeEnabled()
   })
 
   it("does not show A's busy state or disable B's controls while A's request is still pending", async () => {
