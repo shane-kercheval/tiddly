@@ -58,7 +58,7 @@ export function getPageSnapshot(): PageSnapshot {
   return snapshot
 }
 
-export function subscribePage(listener: () => void): () => void {
+function subscribePage(listener: () => void): () => void {
   listeners.add(listener)
   return () => { listeners.delete(listener) }
 }

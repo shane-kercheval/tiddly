@@ -5,8 +5,7 @@
  * no owner has no key, so it reads and writes nothing.
  *
  * Every function catches the errors localStorage throws when it is full or
- * blocked. The test setup loads pageSession, which this imports, so this module
- * must not import `config` either.
+ * blocked.
  */
 import { getPageOwnerId } from './pageSession'
 

@@ -3,9 +3,6 @@
  * Persisted to localStorage under the page owner's account key, so another
  * account on the same browser never reads it. API keys are never sent to our
  * backend for storage — they're forwarded via X-LLM-Api-Key header on each AI request.
- *
- * This module must not import `config`: the test setup loads the account
- * storage module it depends on.
  */
 import { create } from 'zustand'
 import { createJSONStorage, persist, type StateStorage } from 'zustand/middleware'

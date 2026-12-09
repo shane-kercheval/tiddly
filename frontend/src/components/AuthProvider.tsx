@@ -236,12 +236,13 @@ function PageOwnerBoundary({ children }: AuthProviderProps): ReactNode {
 }
 
 /**
- * Inner component that sets up the API interceptors once Clerk is available.
+ * Registers with the API client, while mounted, how to get a token, what to do
+ * when the server reports an account deleted, and which account Clerk has
+ * active. The interceptors themselves are installed once, in services/api.tsx.
  *
- * getToken() returns clerk-js's cached ~60s session token (refreshed in the
- * background — this replaces the previous provider's refresh-token machinery; there is no
- * client-held refresh token anymore). The interceptor passes
- * `{ skipCache: true }` on its one 401 retry to force a fresh mint.
+ * getToken() returns clerk-js's cached session token, which Clerk refreshes in
+ * the background. The interceptor passes `{ skipCache: true }` on its one 401
+ * retry to get a new one.
  */
 function AuthInterceptorSetup({ children }: AuthProviderProps): ReactNode {
   const { getToken } = useAuth()
