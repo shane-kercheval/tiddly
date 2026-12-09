@@ -10,13 +10,13 @@ import {
   closePage,
   DEV_USER_ID,
   isPageClosed,
-  recordPageOwner,
   setPageOwnerEmail,
   trackSignOut,
   usePageClosedReason,
   usePageOwner,
 } from '../utils/pageSession'
 import { queryClient } from '../queryClient'
+import { preparePageOwner } from '../utils/preparePageOwner'
 import { toSafeReturnTo } from '../utils/returnTo'
 import { AuthSeamProvider } from './AuthSeamProvider'
 import { ClosedPageGate, ClosedPageScreen } from './ClosedPageScreen'
@@ -225,7 +225,8 @@ function PageOwnerBoundary({ children }: AuthProviderProps): ReactNode {
       return
     }
     if (signedInUserId === null) return
-    recordPageOwner(signedInUserId)
+    // Here, before useAuthStatus reports the account: an editor reads its stored draft on its first render.
+    preparePageOwner(signedInUserId, true)
     setPageOwnerEmail(signedInEmail)
   }, [accountChanged, signedInUserId, signedInEmail])
 

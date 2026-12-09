@@ -30,8 +30,8 @@ export interface SavedDraft<T> {
 }
 
 interface UseDraftAutosaveOptions<T> {
-  /** Unique per item, e.g. `tiddly:draft:note:<id>` (or `...:new` for unsaved items). */
-  storageKey: string
+  /** Unique per item and account, from `draftKey`. Null on a page with no owner: nothing is read or written. */
+  storageKey: string | null
   /** The live form state. Read inside the debounced callback only. */
   current: T
   /** Drafts are written only while there are unsaved changes. */
@@ -61,7 +61,8 @@ interface UseDraftAutosaveResult<T> {
   clearDraft: () => void
 }
 
-function readDraft<T>(storageKey: string): SavedDraft<T> | null {
+function readDraft<T>(storageKey: string | null): SavedDraft<T> | null {
+  if (storageKey === null) return null
   try {
     const stored = localStorage.getItem(storageKey)
     if (!stored) return null
@@ -73,7 +74,8 @@ function readDraft<T>(storageKey: string): SavedDraft<T> | null {
   }
 }
 
-function writeDraft<T>(storageKey: string, data: T): void {
+function writeDraft<T>(storageKey: string | null, data: T): void {
+  if (storageKey === null) return
   try {
     const draft: SavedDraft<T> = { data, savedAt: Date.now() }
     localStorage.setItem(storageKey, JSON.stringify(draft))
@@ -82,7 +84,8 @@ function writeDraft<T>(storageKey: string, data: T): void {
   }
 }
 
-function removeDraft(storageKey: string): void {
+function removeDraft(storageKey: string | null): void {
+  if (storageKey === null) return
   try {
     localStorage.removeItem(storageKey)
   } catch {
@@ -119,7 +122,7 @@ export function useDraftAutosave<T>({
   // Keyed, so an item switch can never mistake the previous item's dirtiness
   // for this one's and delete a draft it shouldn't. `dirty` is whether a write
   // is allowed; no write changes it, or a later revert would leave a stale draft.
-  const wasDirtyRef = useRef<{ key: string; dirty: boolean }>({ key: storageKey, dirty: false })
+  const wasDirtyRef = useRef<{ key: string | null; dirty: boolean }>({ key: storageKey, dirty: false })
   const disabledRef = useRef(disabled)
   // The key a close-time write went to, so one close writes at most once.
   const closeWriteRef = useRef<string | null>(null)

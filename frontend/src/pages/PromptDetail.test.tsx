@@ -597,7 +597,7 @@ describe('PromptDetail page', () => {
         await user.type(screen.getByPlaceholderText('prompt-name'), 'typed-prompt')
         await user.type(screen.getByTestId('content-editor'), ' Typed content')
         act(() => { vi.advanceTimersByTime(2100) })
-        expect(localStorage.getItem('tiddly:draft:prompt:new')).not.toBeNull()
+        expect(localStorage.getItem('tiddly:u:userA:draft:prompt:new')).not.toBeNull()
         const editor = screen.getByTestId('content-editor')
         const typedContent = (editor as HTMLTextAreaElement).value
 
@@ -608,8 +608,8 @@ describe('PromptDetail page', () => {
         expect(screen.getByTestId('content-editor')).toBe(editor)
         expect(screen.getByTestId('content-editor')).toHaveValue(typedContent)
         expect(screen.getByPlaceholderText('prompt-name')).toHaveValue('typed-prompt')
-        expect(localStorage.getItem('tiddly:draft:prompt:new')).toBeNull()
-        expect(localStorage.getItem('tiddly:draft:prompt:new-prompt-id')).toBeNull()
+        expect(localStorage.getItem('tiddly:u:userA:draft:prompt:new')).toBeNull()
+        expect(localStorage.getItem('tiddly:u:userA:draft:prompt:new-prompt-id')).toBeNull()
       } finally {
         vi.useRealTimers()
         // clearAllMocks keeps implementations, so later tests would otherwise call this test's router.

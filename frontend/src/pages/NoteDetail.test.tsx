@@ -474,7 +474,7 @@ describe('NoteDetail page', () => {
         await user.type(screen.getByPlaceholderText('Note title'), 'Typed title')
         await user.type(screen.getByTestId('content-editor'), 'Typed content')
         act(() => { vi.advanceTimersByTime(2100) })
-        expect(localStorage.getItem('tiddly:draft:note:new')).not.toBeNull()
+        expect(localStorage.getItem('tiddly:u:userA:draft:note:new')).not.toBeNull()
         const editor = screen.getByTestId('content-editor')
 
         await user.click(screen.getByRole('button', { name: 'Create' }))
@@ -484,8 +484,8 @@ describe('NoteDetail page', () => {
         expect(screen.getByTestId('content-editor')).toBe(editor)
         expect(screen.getByTestId('content-editor')).toHaveValue('Typed content')
         expect(screen.getByPlaceholderText('Note title')).toHaveValue('Typed title')
-        expect(localStorage.getItem('tiddly:draft:note:new')).toBeNull()
-        expect(localStorage.getItem('tiddly:draft:note:new-note-id')).toBeNull()
+        expect(localStorage.getItem('tiddly:u:userA:draft:note:new')).toBeNull()
+        expect(localStorage.getItem('tiddly:u:userA:draft:note:new-note-id')).toBeNull()
       } finally {
         vi.useRealTimers()
         // clearAllMocks keeps implementations, so later tests would otherwise call this test's router.

@@ -12,7 +12,7 @@ import axios from 'axios'
 import { renderWithRouter } from '../test-utils'
 import { runAccountDeletedTeardown } from '../utils/accountDeletedTeardown'
 import { replaceLocation } from '../utils/replaceLocation'
-import { closePage } from '../utils/pageSession'
+import { closePage, setPageOwnerForTests } from '../utils/pageSession'
 import { Prompt } from './Prompt'
 import { createContentComponentTests } from './__tests__/createContentComponentTests'
 import type { Prompt as PromptType, TagCount } from '../types'
@@ -155,6 +155,7 @@ createContentComponentTests({
   beforeEach(() => {
     vi.clearAllMocks()
     localStorageMock.clear()
+    setPageOwnerForTests('userA')
     vi.useFakeTimers({ shouldAdvanceTime: true })
     editorInstanceCounter = 0
   })
@@ -189,22 +190,22 @@ createContentComponentTests({
       },
       savedAt: Date.now() - 60_000,
     })
-    localStorage.setItem('tiddly:draft:prompt:new', storedNewPromptDraft)
+    localStorage.setItem('tiddly:u:userA:draft:prompt:new', storedNewPromptDraft)
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
     const props = { tagSuggestions: mockTagSuggestions, onSave: mockOnSave, onClose: mockOnClose }
     const { rerender } = renderWithRouter(<Prompt prompt={mockPrompt} {...props} />)
     await user.type(screen.getByPlaceholderText('prompt-name'), '-edited')
     act(() => { vi.advanceTimersByTime(2100) })
-    const promptDraft = localStorage.getItem('tiddly:draft:prompt:prompt-1')
+    const promptDraft = localStorage.getItem('tiddly:u:userA:draft:prompt:prompt-1')
     expect(JSON.parse(promptDraft ?? 'null')?.data.name).toBe('test-prompt-edited')
 
     rerender(<Prompt prompt={undefined} {...props} />)
 
-    expect(localStorage.getItem('tiddly:draft:prompt:new')).toBe(storedNewPromptDraft)
-    expect(localStorage.getItem('tiddly:draft:prompt:prompt-1')).toBe(promptDraft)
+    expect(localStorage.getItem('tiddly:u:userA:draft:prompt:new')).toBe(storedNewPromptDraft)
+    expect(localStorage.getItem('tiddly:u:userA:draft:prompt:prompt-1')).toBe(promptDraft)
     act(() => closePage('signed-out'))
-    expect(localStorage.getItem('tiddly:draft:prompt:new')).toBe(storedNewPromptDraft)
-    expect(localStorage.getItem('tiddly:draft:prompt:prompt-1')).toBe(promptDraft)
+    expect(localStorage.getItem('tiddly:u:userA:draft:prompt:new')).toBe(storedNewPromptDraft)
+    expect(localStorage.getItem('tiddly:u:userA:draft:prompt:prompt-1')).toBe(promptDraft)
     await user.click(screen.getByRole('button', { name: 'Restore' }))
     expect(screen.getByPlaceholderText('prompt-name')).toHaveValue('stored-new-prompt')
   })
@@ -219,8 +220,8 @@ createContentComponentTests({
     function CloseInSwitchCommit(): null {
       useLayoutEffect(() => {
         closePage('signed-out')
-        storedAtClose.newPrompt = localStorage.getItem('tiddly:draft:prompt:new')
-        storedAtClose.prompt = localStorage.getItem('tiddly:draft:prompt:prompt-1')
+        storedAtClose.newPrompt = localStorage.getItem('tiddly:u:userA:draft:prompt:new')
+        storedAtClose.prompt = localStorage.getItem('tiddly:u:userA:draft:prompt:prompt-1')
       }, [])
       return null
     }
@@ -229,8 +230,8 @@ createContentComponentTests({
 
     expect(storedAtClose.newPrompt).toBeNull()
     expect(JSON.parse(storedAtClose.prompt ?? 'null')?.data.name).toBe('test-prompt-edited')
-    expect(localStorage.getItem('tiddly:draft:prompt:new')).toBeNull()
-    expect(JSON.parse(localStorage.getItem('tiddly:draft:prompt:prompt-1') ?? 'null')?.data.name).toBe('test-prompt-edited')
+    expect(localStorage.getItem('tiddly:u:userA:draft:prompt:new')).toBeNull()
+    expect(JSON.parse(localStorage.getItem('tiddly:u:userA:draft:prompt:prompt-1') ?? 'null')?.data.name).toBe('test-prompt-edited')
   })
 
   it.each(['takeover', 'replacement failure'])('bypasses beforeunload only during confirmed deletion (%s)', async (outcome) => {
@@ -876,7 +877,7 @@ createContentComponentTests({
       let storedAtClose: string | null | undefined
       const closedAfterSave = saved.then(() => {
         closePage('signed-out')
-        storedAtClose = localStorage.getItem('tiddly:draft:prompt:prompt-1')
+        storedAtClose = localStorage.getItem('tiddly:u:userA:draft:prompt:prompt-1')
       })
       await act(async () => {
         resolveSave()

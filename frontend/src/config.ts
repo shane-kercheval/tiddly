@@ -22,5 +22,6 @@ export const config = {
  * When in dev mode, the app runs without authentication.
  * The backend must also have DEV_MODE=true for this to work.
  */
-export const isDevMode =
-  import.meta.env.VITE_DEV_MODE === 'true' || !config.clerk.publishableKey
+export const isDevModeFlagSet = import.meta.env.VITE_DEV_MODE === 'true'
+
+export const isDevMode = isDevModeFlagSet || !config.clerk.publishableKey

@@ -6,7 +6,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { AxiosError, type AxiosAdapter, type AxiosResponse, type InternalAxiosRequestConfig } from 'axios'
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { StrictMode, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import toast, { Toaster } from 'react-hot-toast'
 import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
 import { AuthProvider } from './AuthProvider'
@@ -20,7 +20,10 @@ import { useOwnedLocationState, withPageOwner } from '../hooks/useOwnedLocationS
 import { BASE_TITLE, usePageTitle } from '../hooks/usePageTitle'
 import { queryClient } from '../queryClient'
 import { api, RequestRefusedError } from '../services/api'
+import { defaultConfigs, useAIStore } from '../stores/aiStore'
 import { useSessionExpiryStore } from '../stores/sessionExpiryStore'
+import { aiConfigRows, storedAIConfig } from '../test/aiConfigStorage'
+import { draftKey } from '../utils/drafts'
 import { DEV_USER_ID, getPageSnapshot, recordPageOwner } from '../utils/pageSession'
 import { replaceLocation } from '../utils/replaceLocation'
 
@@ -136,9 +139,11 @@ function signInAs(userId: string | null): void {
   clerk.state.userId = userId
 }
 
-function DraftEditor({ onSave }: { onSave?: (title: string) => void }): ReactNode {
+function DraftEditor({ onSave, onKey }: { onSave?: (title: string) => void; onKey?: (key: string | null) => void }): ReactNode {
   const [title, setTitle] = useState('')
-  useDraftAutosave({ storageKey: 'tiddly:draft:note:new', current: { title }, isDirty: title !== '' })
+  const storageKey = draftKey('note', 'new')
+  onKey?.(storageKey)
+  useDraftAutosave({ storageKey, current: { title }, isDirty: title !== '' })
   return (
     <>
       <input aria-label="Note title" value={title} onChange={(event) => setTitle(event.target.value)} />
@@ -157,7 +162,7 @@ function LocationProbe(): ReactNode {
 }
 
 function storedDraftTitle(): string | null {
-  const raw = localStorage.getItem('tiddly:draft:note:new')
+  const raw = localStorage.getItem('tiddly:u:userA:draft:note:new')
   return raw ? (JSON.parse(raw) as { data: { title: string } }).data.title : null
 }
 
@@ -194,6 +199,8 @@ describe('account boundary', () => {
     clerk.state.refresh = null
     clerk.signOut.mockImplementation(async () => {})
     useSessionExpiryStore.setState(useSessionExpiryStore.getInitialState(), true)
+    // Hydration keeps what is in memory when storage has nothing; on a page with no owner this writes nothing.
+    useAIStore.setState({ useCaseConfigs: defaultConfigs() })
     localStorage.clear()
     queryClient.clear()
   })
@@ -386,6 +393,77 @@ describe('account boundary', () => {
 
       await expect(request).resolves.toMatchObject({ status: 200 })
       expect(attempts).toEqual([{ account: 'userA', body: null }])
+    })
+  })
+
+  describe('account storage with the real AuthProvider', () => {
+    const STORED_AI = storedAIConfig(aiConfigRows({ suggestions: { apiKey: 'fake-key-1', model: null } }))
+    const UNOWNED_DRAFT = JSON.stringify({ data: { title: 'Unowned' }, savedAt: 100 })
+
+    function AIKeyProbe({ seen }: { seen: (string | null)[] }): ReactNode {
+      const apiKey = useAIStore((state) => state.useCaseConfigs.suggestions.apiKey)
+      seen.push(apiKey)
+      return <span>{`AI key: ${apiKey ?? 'none'}`}</span>
+    }
+
+    function protectedProbe(seen: (string | null)[]): ReactNode {
+      return (
+        <Routes>
+          <Route element={<ProtectedRoute />}>
+            <Route path="/app/content" element={<AIKeyProbe seen={seen} />} />
+          </Route>
+        </Routes>
+      )
+    }
+
+    function snapshot(): Record<string, string | null> {
+      return Object.fromEntries(Object.keys(localStorage).map((key) => [key, localStorage.getItem(key)]))
+    }
+
+    it.each([
+      { mode: 'without StrictMode', strict: false },
+      { mode: 'under StrictMode, which runs the layout effect, cleans it up, and runs it again', strict: true },
+    ])("has A's stored AI key at A's first protected render and leaves the stored value as it was, $mode", ({ strict }) => {
+      localStorage.setItem('tiddly:u:userA:ai-config', STORED_AI)
+      const seen: (string | null)[] = []
+      const tree = appTree(protectedProbe(seen), '/app/content')
+
+      render(strict ? <StrictMode>{tree}</StrictMode> : tree)
+
+      expect(screen.getByText('AI key: fake-key-1')).toBeInTheDocument()
+      expect(seen.length).toBeGreaterThan(0)
+      expect(seen.every((apiKey) => apiKey === 'fake-key-1')).toBe(true)
+      expect(localStorage.getItem('tiddly:u:userA:ai-config')).toBe(STORED_AI)
+    })
+
+    it('gives the unowned entries to the first account that signs in, with the moved key in the store at its first protected render', () => {
+      localStorage.setItem('tiddly:draft:note:new', UNOWNED_DRAFT)
+      localStorage.setItem('ai-config', STORED_AI)
+      const seen: (string | null)[] = []
+
+      render(appTree(protectedProbe(seen), '/app/content'))
+
+      expect(snapshot()).toEqual({
+        'tiddly:unowned-storage-claimed': 'userA',
+        'tiddly:u:userA:draft:note:new': UNOWNED_DRAFT,
+        'tiddly:u:userA:ai-config': STORED_AI,
+      })
+      expect(seen.every((apiKey) => apiKey === 'fake-key-1')).toBe(true)
+    })
+
+    it('claims nothing and loads no key while no one is signed in', () => {
+      signInAs(null)
+      localStorage.setItem('tiddly:draft:note:new', UNOWNED_DRAFT)
+      localStorage.setItem('ai-config', STORED_AI)
+      localStorage.setItem('tiddly:u:userA:ai-config', STORED_AI)
+      const before = snapshot()
+      const seen: (string | null)[] = []
+
+      render(appTree(<AIKeyProbe seen={seen} />, '/app/content'))
+
+      expect(snapshot()).toEqual(before)
+      expect(getPageSnapshot().ownerId).toBeNull()
+      expect(seen.every((apiKey) => apiKey === null)).toBe(true)
     })
   })
 
@@ -713,6 +791,36 @@ describe('account boundary', () => {
       rerender(tree())
 
       expect(storedDraftTitle()).toBe('Typed just before B signed in')
+    })
+  })
+
+  describe('drafts while the owner is signed out', () => {
+    afterEach(() => {
+      vi.useRealTimers()
+    })
+
+    it("keeps the editor and A's draft key through A, signed out, and A, and autosaves while A is signed out behind the dialog", () => {
+      vi.useFakeTimers()
+      const keys: (string | null)[] = []
+      const tree = (): ReactNode => appTree(editorRoutes(<DraftEditor onKey={(key) => keys.push(key)} />))
+      const { rerender } = render(tree())
+      const input = screen.getByRole('textbox', { name: 'Note title' })
+
+      signInAs(null)
+      rerender(tree())
+      expect(screen.getByText('Your session expired')).toBeInTheDocument()
+      fireEvent.change(input, { target: { value: 'Typed while signed out' } })
+      act(() => { vi.advanceTimersByTime(2100) })
+      expect(storedDraftTitle()).toBe('Typed while signed out')
+
+      signInAs('userA')
+      rerender(tree())
+      fireEvent.change(input, { target: { value: 'Typed after signing back in' } })
+      act(() => { vi.advanceTimersByTime(2100) })
+
+      expect(screen.getByRole('textbox', { name: 'Note title' })).toBe(input)
+      expect(storedDraftTitle()).toBe('Typed after signing back in')
+      expect(new Set(keys)).toEqual(new Set(['tiddly:u:userA:draft:note:new']))
     })
   })
 

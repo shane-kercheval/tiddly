@@ -12,7 +12,7 @@ import axios from 'axios'
 import { renderWithRouter } from '../test-utils'
 import { runAccountDeletedTeardown } from '../utils/accountDeletedTeardown'
 import { replaceLocation } from '../utils/replaceLocation'
-import { closePage } from '../utils/pageSession'
+import { closePage, setPageOwnerForTests } from '../utils/pageSession'
 import { Bookmark } from './Bookmark'
 import { createContentComponentTests } from './__tests__/createContentComponentTests'
 import type { Bookmark as BookmarkType, TagCount } from '../types'
@@ -889,6 +889,7 @@ createContentComponentTests({
 
     beforeEach(() => {
       vi.mocked(axios.isAxiosError).mockReturnValue(true)
+      setPageOwnerForTests('userA')
     })
 
     it('should show ConflictDialog when save returns 409', async () => {
@@ -1007,7 +1008,7 @@ createContentComponentTests({
       let storedAtClose: string | null | undefined
       const closedAfterSave = saved.then(() => {
         closePage('signed-out')
-        storedAtClose = localStorage.getItem('tiddly:draft:bookmark:bookmark-1')
+        storedAtClose = localStorage.getItem('tiddly:u:userA:draft:bookmark:bookmark-1')
       })
       await act(async () => {
         resolveSave()

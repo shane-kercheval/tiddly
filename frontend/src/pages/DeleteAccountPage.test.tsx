@@ -80,7 +80,7 @@ interface ReverificationPrompt {
 
 const openVerification = vi.fn<(prompt: ReverificationPrompt) => void>()
 const signOut = vi.fn().mockResolvedValue(undefined)
-const draftKey = 'tiddly:draft:note:fixture'
+const draftKey = 'tiddly:u:userA:draft:note:fixture'
 type IdentityListener = (resources: { user: UserResource | null }) => void
 const identityListeners = new Set<IdentityListener>()
 const clerk = {
@@ -208,6 +208,7 @@ describe('DeleteAccountPage', () => {
     useSessionExpiryStore.setState(useSessionExpiryStore.getInitialState(), true)
     useDeletionAttemptStore.setState(useDeletionAttemptStore.getInitialState(), true)
     clearQueryCache = vi.spyOn(queryClient, 'clear')
+    setPageOwnerForTests('userA')
   })
 
   afterEach(() => {
@@ -314,7 +315,7 @@ describe('DeleteAccountPage', () => {
   it('clears local account data and replaces the deletion page on success', async () => {
     queryClient.setQueryData(['account-a'], 'cached')
     useAIStore.getState().setApiKey('suggestions', 'fixture-key')
-    localStorage.setItem('tiddly:draft:note:fixture', 'draft')
+    localStorage.setItem('tiddly:u:userA:draft:note:fixture', 'draft')
     writeReadingMode('note-fixture', true)
     const router = dataRouter()
     const navigate = vi.spyOn(router, 'navigate')
@@ -464,7 +465,7 @@ describe('DeleteAccountPage', () => {
   it('does not call a resolved deletion successful while Clerk still holds A', async () => {
     vi.useFakeTimers()
     vi.mocked(accountA.delete).mockResolvedValueOnce(undefined)
-    localStorage.setItem('tiddly:draft:note:fixture', 'draft')
+    localStorage.setItem('tiddly:u:userA:draft:note:fixture', 'draft')
     render(memoryTree())
     confirmWith()
     await act(async () => { await vi.advanceTimersByTimeAsync(3000) })
@@ -472,7 +473,7 @@ describe('DeleteAccountPage', () => {
     expect(screen.getByRole('heading', { name: 'Deletion could not be confirmed' })).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Reload the Delete account page' })).toHaveAttribute('href', '/app/delete-account')
     expect(clearQueryCache).not.toHaveBeenCalled()
-    expect(localStorage.getItem('tiddly:draft:note:fixture')).toBe('draft')
+    expect(localStorage.getItem('tiddly:u:userA:draft:note:fixture')).toBe('draft')
     expect(signOut).not.toHaveBeenCalled()
     expect(screen.getByTestId('path')).toHaveTextContent('/app/delete-account')
     expect(useSessionExpiryStore.getState()).toMatchObject({ deletionPending: true, deletingUserId: 'userA' })

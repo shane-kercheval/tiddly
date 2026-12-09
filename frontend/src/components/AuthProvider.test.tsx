@@ -14,6 +14,7 @@ import { useSessionExpiryStore } from '../stores/sessionExpiryStore'
 import { observeDeletionPage, runDeletionAttempt, useDeletionAttemptStore } from '../utils/accountDeletionAttempt'
 import { getPageSnapshot } from '../utils/pageSession'
 import { readReadingMode, writeReadingMode } from '../utils/readingModeCache'
+import { aiConfigRows, storedAIConfig } from '../test/aiConfigStorage'
 import { ClerkAPIResponseError } from '@clerk/shared/error'
 
 // The global setup (test/setup.ts) mocks the seam hooks module-wide; these
@@ -329,17 +330,24 @@ describe('AuthProvider', () => {
     })
 
     it("clears the deleted user's BYOK keys + drafts + reading-mode cache and navigates to the terminal page", async () => {
+      const otherAccountAI = storedAIConfig(aiConfigRows({ suggestions: { apiKey: 'sk-of-userB', model: null } }))
       useAIStore.getState().setApiKey('suggestions', 'sk-secret')
-      localStorage.setItem('tiddly:draft:note:x', 'draft')
+      localStorage.setItem('tiddly:u:user_clerk123:draft:note:x', 'draft')
+      localStorage.setItem('tiddly:u:user_clerk123:ai-config', storedAIConfig(aiConfigRows({ suggestions: { apiKey: 'sk-secret', model: null } })))
+      localStorage.setItem('tiddly:u:userB:draft:note:x', 'draft of userB')
+      localStorage.setItem('tiddly:u:userB:ai-config', otherAccountAI)
       writeReadingMode('note-x', true)
 
       const onAccountDeleted = await getOnAccountDeleted()
-      onAccountDeleted(null)
+      onAccountDeleted('user_clerk123')
 
       expect(mockReplaceLocation).toHaveBeenCalledExactlyOnceWith('/account-deleted')
       expect(mockNavigate).not.toHaveBeenCalled()
       expect(useAIStore.getState().useCaseConfigs.suggestions.apiKey).toBeNull()
-      expect(localStorage.getItem('tiddly:draft:note:x')).toBeNull()
+      expect(localStorage.getItem('tiddly:u:user_clerk123:draft:note:x')).toBeNull()
+      expect(localStorage.getItem('tiddly:u:user_clerk123:ai-config')).toBeNull()
+      expect(localStorage.getItem('tiddly:u:userB:draft:note:x')).toBe('draft of userB')
+      expect(localStorage.getItem('tiddly:u:userB:ai-config')).toBe(otherAccountAI)
       expect(readReadingMode('note-x')).toBe(false)
       expect(queryClient.clear).toHaveBeenCalled()
       expect(mockSignOut).not.toHaveBeenCalled()

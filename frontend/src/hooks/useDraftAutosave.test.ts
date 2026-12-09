@@ -6,7 +6,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { renderHook, act, render } from '@testing-library/react'
 import { createElement, useLayoutEffect, type ReactNode } from 'react'
-import { closePage, type PageCloseReason } from '../utils/pageSession'
+import { closePage, setPageOwnerForTests, type PageCloseReason } from '../utils/pageSession'
 import { useDraftAutosave, type SavedDraft } from './useDraftAutosave'
 
 interface FormState {
@@ -14,7 +14,7 @@ interface FormState {
   content: string
 }
 
-const KEY = 'tiddly:draft:test:1'
+const KEY = 'tiddly:u:userA:draft:test:1'
 
 function readStored(): SavedDraft<FormState> | null {
   const raw = localStorage.getItem(KEY)
@@ -24,6 +24,7 @@ function readStored(): SavedDraft<FormState> | null {
 describe('useDraftAutosave', () => {
   beforeEach(() => {
     localStorage.clear()
+    setPageOwnerForTests('userA')
     vi.useFakeTimers()
   })
 
@@ -71,7 +72,7 @@ describe('useDraftAutosave', () => {
     // the key. clearDraft() (called from the save-success path, before the
     // key change matters) removes the ':new' draft so the next create isn't
     // offered stale, already-saved content.
-    const NEW_KEY = 'tiddly:draft:note:new'
+    const NEW_KEY = 'tiddly:u:userA:draft:note:new'
     const { result, rerender } = renderHook(
       ({ storageKey, current, isDirty }: { storageKey: string; current: FormState; isDirty: boolean }) =>
         useDraftAutosave({ storageKey, current, isDirty }),
@@ -87,7 +88,7 @@ describe('useDraftAutosave', () => {
     act(() => result.current.clearDraft())
     expect(localStorage.getItem(NEW_KEY)).toBeNull()
 
-    rerender({ storageKey: 'tiddly:draft:note:abc123', current: { title: 'fresh', content: 'note' }, isDirty: false })
+    rerender({ storageKey: 'tiddly:u:userA:draft:note:abc123', current: { title: 'fresh', content: 'note' }, isDirty: false })
     // A brand-new create session finds nothing lingering under ':new'.
     const { result: fresh } = renderHook(() =>
       useDraftAutosave<FormState>({ storageKey: NEW_KEY, current: { title: '', content: '' }, isDirty: false }),
@@ -96,8 +97,8 @@ describe('useDraftAutosave', () => {
   })
 
   it('item-switch between two existing items preserves both drafts (clearDraft not involved)', () => {
-    const KEY_A = 'tiddly:draft:note:a'
-    const KEY_B = 'tiddly:draft:note:b'
+    const KEY_A = 'tiddly:u:userA:draft:note:a'
+    const KEY_B = 'tiddly:u:userA:draft:note:b'
     localStorage.setItem(KEY_B, JSON.stringify({ data: { title: 'b-draft', content: '' }, savedAt: Date.now() }))
 
     const { rerender } = renderHook(
@@ -212,8 +213,30 @@ describe('useDraftAutosave', () => {
     expect(result.current.pendingDraft).toBeNull()
   })
 
+  it('reads, writes, and removes nothing with no key, as on a page with no owner', () => {
+    const stored = JSON.stringify({ data: { title: 'stored', content: '' }, savedAt: 1 })
+    localStorage.setItem(KEY, stored)
+    const { result, rerender } = renderHook(
+      ({ current, isDirty }: { current: FormState; isDirty: boolean }) =>
+        useDraftAutosave<FormState>({ storageKey: null, current, isDirty }),
+      { initialProps: { current: { title: '', content: '' }, isDirty: false } },
+    )
+    expect(result.current.pendingDraft).toBeNull()
+
+    rerender({ current: { title: 'typed', content: '' }, isDirty: true })
+    act(() => vi.advanceTimersByTime(2100))
+    expect(Object.keys(localStorage)).toEqual([KEY])
+
+    act(() => result.current.discardDraft())
+    act(() => result.current.clearDraft())
+    rerender({ current: { title: 'typed again', content: '' }, isDirty: true })
+    act(() => closePage('signed-out'))
+    expect(Object.keys(localStorage)).toEqual([KEY])
+    expect(localStorage.getItem(KEY)).toBe(stored)
+  })
+
   it('re-arms when the storage key changes (navigating between items)', () => {
-    const otherKey = 'tiddly:draft:test:2'
+    const otherKey = 'tiddly:u:userA:draft:test:2'
     localStorage.setItem(
       otherKey,
       JSON.stringify({ data: { title: 'other', content: '' }, savedAt: Date.now() }),
@@ -284,7 +307,7 @@ describe('useDraftAutosave', () => {
 
     it('writes nothing when the editor is clean or read-only', () => {
       renderHook(useHook, { initialProps: clean })
-      renderHook(useHook, { initialProps: { ...typed('read only'), storageKey: 'tiddly:draft:test:ro', disabled: true } })
+      renderHook(useHook, { initialProps: { ...typed('read only'), storageKey: 'tiddly:u:userA:draft:test:ro', disabled: true } })
 
       act(() => closePage('signed-out'))
 
@@ -370,7 +393,7 @@ describe('useDraftAutosave', () => {
     })
 
     it("does not let a previous item's clearDraft() stop the next item's draft", () => {
-      const NEXT = 'tiddly:draft:test:2'
+      const NEXT = 'tiddly:u:userA:draft:test:2'
       const { result, rerender } = renderHook(useHook, { initialProps: clean })
       rerender(typed('first item'))
       const clearFirst = result.current.clearDraft
@@ -383,7 +406,7 @@ describe('useDraftAutosave', () => {
     })
 
     it('writes no draft for either item when the form moves to a clean item before any autosave and the page closes', () => {
-      const NEXT = 'tiddly:draft:test:2'
+      const NEXT = 'tiddly:u:userA:draft:test:2'
       const { rerender } = renderHook(useHook, { initialProps: clean })
       rerender(typed('not yet autosaved'))
       rerender({ ...clean, storageKey: NEXT })
@@ -438,7 +461,7 @@ describe('useDraftAutosave', () => {
       })
       const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
       const { rerender } = render(createElement(AccountChange, { show: true, ...typed('too big') }))
-      const hook = renderHook(useHook, { initialProps: { ...typed('too big'), storageKey: 'tiddly:draft:test:2' } })
+      const hook = renderHook(useHook, { initialProps: { ...typed('too big'), storageKey: 'tiddly:u:userA:draft:test:2' } })
 
       expect(() => rerender(createElement(AccountChange, { show: false, ...typed('too big') }))).not.toThrow()
       expect(() => hook.unmount()).not.toThrow()

@@ -1,7 +1,7 @@
 import { queryClient } from '../queryClient'
 import { useAIStore } from '../stores/aiStore'
 import { useSessionExpiryStore } from '../stores/sessionExpiryStore'
-import { clearAllDrafts } from './drafts'
+import { removeAccountEntries } from './accountStorage'
 import { clearReadingModeCache } from './readingModeCache'
 import { ACCOUNT_DELETED_PATH } from './accountDeletionSignals'
 import { isPageClosed } from './pageSession'
@@ -69,9 +69,12 @@ export function runAccountDeletedTeardown({
   window.addEventListener('pagehide', abandon, { once: true })
 
   safe('clear-queries', () => queryClient.clear())
-  // Keys and drafts are browser-wide, even when several accounts have used this browser.
-  safe('clear-byok-keys', () => useAIStore.getState().clearAllKeys())
-  safe('clear-drafts', clearAllDrafts)
+  if (targetUserId !== null) {
+    // The reset first: it writes through the store's persistence, so a removal before it would be undone.
+    safe('clear-byok-keys', () => useAIStore.getState().clearAllKeys())
+    safe('remove-account-entries', () => removeAccountEntries(targetUserId))
+  }
+  // Shared between accounts, and removed whole on every deletion.
   safe('clear-reading-mode-cache', clearReadingModeCache)
   safe('reset-session-expiry', expiry.reset)
 

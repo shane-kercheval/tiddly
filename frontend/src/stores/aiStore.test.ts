@@ -1,8 +1,10 @@
 /**
  * Tests for useAIStore — per-use-case API key and model configuration.
  */
-import { describe, it, expect, beforeEach } from 'vitest'
-import { useAIStore } from './aiStore'
+import { describe, it, expect, beforeEach, vi } from 'vitest'
+import { isWellFormedUseCaseConfigs, normalizeUseCaseConfigs, useAIStore } from './aiStore'
+import { setPageOwnerForTests } from '../utils/pageSession'
+import { aiConfigRows, storedAIConfig } from '../test/aiConfigStorage'
 
 function defaultConfigs(): Record<string, { apiKey: string | null; model: string | null }> {
   return {
@@ -130,5 +132,116 @@ describe('useAIStore', () => {
       expect(config.apiKey).toBeNull()
       expect(config.model).toBeNull()
     })
+  })
+})
+
+function storageSnapshot(): Record<string, string> {
+  return Object.fromEntries(Object.keys(localStorage).map((key) => [key, localStorage.getItem(key)!]))
+}
+
+describe('useAIStore persistence', () => {
+  beforeEach(() => {
+    localStorage.clear()
+    useAIStore.setState({ useCaseConfigs: aiConfigRows() })
+  })
+
+  it("stores what it writes under the page owner's key, in the shape the fixtures build", () => {
+    setPageOwnerForTests('userA')
+    useAIStore.getState().setApiKey('suggestions', 'fake-key-1')
+
+    expect(JSON.parse(localStorage.getItem('tiddly:u:userA:ai-config')!)).toEqual(
+      JSON.parse(storedAIConfig(aiConfigRows({ suggestions: { apiKey: 'fake-key-1', model: null } }))),
+    )
+    expect(localStorage.getItem('ai-config')).toBeNull()
+  })
+
+  it('writes nothing on a page with no owner, with entries stored for dev-user and another account', () => {
+    localStorage.setItem('tiddly:u:dev-user:ai-config', storedAIConfig(aiConfigRows({ suggestions: { apiKey: 'fake-dev', model: null } })))
+    localStorage.setItem('tiddly:u:userB:ai-config', storedAIConfig(aiConfigRows({ suggestions: { apiKey: 'fake-b', model: null } })))
+    const before = storageSnapshot()
+
+    useAIStore.getState().clearAllKeys()
+    useAIStore.getState().setApiKey('suggestions', 'fake-key-1')
+
+    expect(storageSnapshot()).toEqual(before)
+  })
+
+  it('does not throw out of setApiKey when localStorage throws', () => {
+    setPageOwnerForTests('userA')
+    const setItem = Object.getOwnPropertyDescriptor(Storage.prototype, 'setItem')!
+    Object.defineProperty(Storage.prototype, 'setItem', { configurable: true, value: () => { throw new Error('QuotaExceededError') } })
+    try {
+      expect(() => useAIStore.getState().setApiKey('suggestions', 'fake-key-1')).not.toThrow()
+    } finally {
+      Object.defineProperty(Storage.prototype, 'setItem', setItem)
+    }
+    expect(useAIStore.getState().useCaseConfigs.suggestions.apiKey).toBe('fake-key-1')
+  })
+
+  it("loads from the page owner's key and leaves the stored value unchanged", async () => {
+    setPageOwnerForTests('userA')
+    const stored = storedAIConfig(aiConfigRows({ suggestions: { apiKey: 'fake-key-1', model: null } }))
+    localStorage.setItem('tiddly:u:userA:ai-config', stored)
+    localStorage.setItem('tiddly:u:userB:ai-config', storedAIConfig(aiConfigRows({ suggestions: { apiKey: 'fake-b', model: null } })))
+
+    await useAIStore.persist.rehydrate()
+
+    expect(useAIStore.getState().useCaseConfigs.suggestions.apiKey).toBe('fake-key-1')
+    expect(localStorage.getItem('tiddly:u:userA:ai-config')).toBe(stored)
+  })
+
+  it('does not load when the module is created', async () => {
+    vi.resetModules()
+    const session = await import('../utils/pageSession')
+    session.setPageOwnerForTests('userA')
+    localStorage.setItem('tiddly:u:userA:ai-config', storedAIConfig(aiConfigRows({ suggestions: { apiKey: 'fake-key-1', model: null } })))
+    localStorage.setItem('ai-config', storedAIConfig(aiConfigRows({ suggestions: { apiKey: 'fake-unowned', model: null } })))
+    try {
+      const fresh = await import('./aiStore')
+      expect(fresh.useAIStore.persist.hasHydrated()).toBe(false)
+      expect(fresh.useAIStore.getState().useCaseConfigs.suggestions.apiKey).toBeNull()
+    } finally {
+      session.resetPageForTests()
+    }
+  })
+})
+
+describe('the stored AI configuration map', () => {
+  it('is well-formed when every use case has a row whose key and model are each a string or null', () => {
+    expect(isWellFormedUseCaseConfigs(aiConfigRows({ chat: { apiKey: 'k', model: null } }))).toBe(true)
+    expect(isWellFormedUseCaseConfigs({ ...aiConfigRows(), unknown: 5 })).toBe(true)
+  })
+
+  it.each([
+    { label: 'a missing row', map: { suggestions: { apiKey: 'k', model: null } } },
+    { label: 'a row that is null', map: { ...aiConfigRows(), chat: null } },
+    { label: 'a row that is an array', map: { ...aiConfigRows(), chat: [] } },
+    { label: 'a key that is a number', map: { ...aiConfigRows(), chat: { apiKey: 5, model: null } } },
+    { label: 'a missing model', map: { ...aiConfigRows(), chat: { apiKey: null } } },
+  ])('is not well-formed with $label', ({ map }) => {
+    expect(isWellFormedUseCaseConfigs(map as Record<string, unknown>)).toBe(false)
+  })
+
+  it('normalizes a map with only a suggestions row to all four rows', () => {
+    expect(normalizeUseCaseConfigs({ suggestions: { apiKey: 'fake-key-1', model: 'openai/gpt-4o' } })).toEqual(
+      aiConfigRows({ suggestions: { apiKey: 'fake-key-1', model: 'openai/gpt-4o' } }),
+    )
+  })
+
+  it('normalizes a row that is not an object to the default, a key that is not a string to null, and drops unknown use cases', () => {
+    expect(normalizeUseCaseConfigs({
+      suggestions: 'fake-key-1',
+      transform: { apiKey: 42, model: 'openai/gpt-4o' },
+      chat: null,
+      unknown_use_case: { apiKey: 'fake-other', model: null },
+    })).toEqual(aiConfigRows({ transform: { apiKey: null, model: 'openai/gpt-4o' } }))
+  })
+
+  it('normalizes an empty or whitespace-only key or model to null', () => {
+    expect(normalizeUseCaseConfigs({
+      ...aiConfigRows(),
+      suggestions: { apiKey: '', model: '   ' },
+      chat: { apiKey: ' fake-key-1 ', model: '\t' },
+    })).toEqual(aiConfigRows({ chat: { apiKey: ' fake-key-1 ', model: null } }))
   })
 })
