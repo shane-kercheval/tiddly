@@ -3,6 +3,7 @@ import { createBrowserRouter, RouterProvider, Navigate, Outlet } from 'react-rou
 import type { ReactNode } from 'react'
 import { Toaster } from 'react-hot-toast'
 import { AuthProvider } from './components/AuthProvider'
+import { AccountDeletionNotice } from './components/AccountDeletionNotice'
 import { SessionExpiryGuard } from './components/SessionExpiredDialog'
 import { ProtectedRoute } from './components/ProtectedRoute'
 import { AppLayout } from './components/AppLayout'
@@ -11,6 +12,8 @@ import { LandingPage } from './pages/LandingPage'
 import { AccountDeleted } from './pages/AccountDeleted'
 import { AllContent } from './pages/AllContent'
 import { LoadingSpinnerPage } from './components/ui'
+import { useSessionExpiryStore } from './stores/sessionExpiryStore'
+import { ACCOUNT_DELETED_PATH, DELETE_ACCOUNT_PATH } from './utils/accountDeletionSignals'
 
 // Lazy-loaded routes — keep in sync with routePrefetch.ts
 // Lazy-loaded layouts (only used by lazy routes)
@@ -27,6 +30,7 @@ const PromptDetail = lazy(() => import('./pages/PromptDetail').then(m => ({ defa
 const PublicBookmark = lazy(() => import('./pages/PublicBookmark').then(m => ({ default: m.PublicBookmark })))
 const PublicNote = lazy(() => import('./pages/PublicNote').then(m => ({ default: m.PublicNote })))
 const PublicPrompt = lazy(() => import('./pages/PublicPrompt').then(m => ({ default: m.PublicPrompt })))
+const DeleteAccountPage = lazy(() => import('./pages/DeleteAccountPage').then(m => ({ default: m.DeleteAccountPage })))
 const SaveSharedRedirect = lazy(() => import('./pages/SaveSharedRedirect').then(m => ({ default: m.SaveSharedRedirect })))
 
 // Lazy-loaded settings pages
@@ -75,13 +79,18 @@ const Roadmap = lazy(() => import('./pages/roadmap/Roadmap').then(m => ({ defaul
  * Root layout component that wraps the entire app with providers.
  */
 function RootLayout(): ReactNode {
+  const deletionConfirmation = useSessionExpiryStore((state) => state.deletionConfirmation)
   return (
     <AuthProvider>
       <Toaster position="top-right" />
-      <SessionExpiryGuard />
-      <Suspense fallback={<LoadingSpinnerPage />}>
-        <Outlet />
-      </Suspense>
+      {deletionConfirmation ? <AccountDeletionNotice leaving={deletionConfirmation.leaving} /> : (
+        <>
+          <SessionExpiryGuard />
+          <Suspense fallback={<LoadingSpinnerPage />}>
+            <Outlet />
+          </Suspense>
+        </>
+      )}
     </AuthProvider>
   )
 }
@@ -100,7 +109,7 @@ const router = createBrowserRouter([
       { path: '/privacy', element: <PrivacyPolicy /> },
       { path: '/terms', element: <TermsOfService /> },
       // Terminal screen after account deletion (signed-out; no re-auth path).
-      { path: '/account-deleted', element: <AccountDeleted /> },
+      { path: ACCOUNT_DELETED_PATH, element: <AccountDeleted /> },
 
       // Public docs routes
       {
@@ -163,10 +172,9 @@ const router = createBrowserRouter([
           {
             element: <AppLayout />,
             children: [
-              // In-app save target for the public "Save to Tiddly" flow.
-              // Sibling of Layout (not a child) so it renders without the app
-              // shell's sidebar/filters/tags fetches.
+              // Standalone routes avoid the app shell's sidebar and data fetches.
               { path: '/app/save-shared/:type/:token', element: <SaveSharedRedirect /> },
+              { path: DELETE_ACCOUNT_PATH, element: <DeleteAccountPage /> },
               {
                 element: <Layout />,
                 children: [
@@ -212,39 +220,6 @@ const router = createBrowserRouter([
   },
 ])
 
-/**
- * Main application component with routing configuration.
- *
- * Route structure:
- * - Public routes (no auth required):
- *   - / : Landing page
- *   - /privacy : Privacy Policy
- *   - /terms : Terms of Service
- *   - /docs/* : Documentation pages
- *   - /changelog : Changelog
- *   - /roadmap : Roadmap
- *
- * - App routes (authentication required):
- *   - /app : Redirects to /app/content
- *   - /app/save-shared/:type/:token : Save-a-copy target for the public share flow
- *   - /app/content : Unified view - all content (bookmarks + notes + prompts)
- *   - /app/content/archived : Archived content
- *   - /app/content/trash : Deleted content
- *   - /app/content/filters/:filterId : Custom filter
- *   - /app/bookmarks/new : Create new bookmark
- *   - /app/bookmarks/:id : View/edit bookmark (unified component)
- *   - /app/notes/new : Create new note
- *   - /app/notes/:id : View/edit note (unified component)
- *   - /app/prompts/new : Create new prompt
- *   - /app/prompts/:id : View/edit prompt (unified component)
- *   - /app/settings : Redirects to /app/settings/general
- *   - /app/settings/general : General UI preferences
- *   - /app/settings/tokens : Personal access tokens
- *   - /app/settings/ai : AI configuration (BYOK key, model selection)
- *   - /app/settings/ai-integration : MCP integration setup
- *   - /app/settings/tags : Tag management
- *   - /app/settings/faq : Frequently asked questions
- */
 function App(): ReactNode {
   return <RouterProvider router={router} />
 }

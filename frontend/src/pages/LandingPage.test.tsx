@@ -108,7 +108,7 @@ describe('LandingPage', () => {
     useSessionExpiryStore.setState({
       expired: false,
       deliberateLogout: false,
-      accountDeleted: false,
+      deletionConfirmation: null,
       pending: [],
     })
     mockAuthStatus = {

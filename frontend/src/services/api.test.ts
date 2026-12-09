@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { api, setupAuthInterceptor } from './api'
 import { config } from '../config'
+import { useSessionExpiryStore } from '../stores/sessionExpiryStore'
 import toast from 'react-hot-toast'
 import { isValidElement } from 'react'
 
@@ -9,14 +10,6 @@ vi.mock('../config', () => ({
     apiUrl: 'http://localhost:8000',
   },
   isDevMode: false,
-}))
-
-// Mock the session-expiry store (the 401-final path parks requests in it)
-const mockParkRequest = vi.fn()
-vi.mock('../stores/sessionExpiryStore', () => ({
-  useSessionExpiryStore: {
-    getState: () => ({ parkRequest: mockParkRequest }),
-  },
 }))
 
 // Mock react-hot-toast
@@ -110,8 +103,16 @@ describe('setupAuthInterceptor', () => {
   const mockOnAccountDeleted = vi.fn()
   const mockGetActiveUserId = vi.fn((): string | null => null)
 
+  const mockParkRequest = vi.fn()
+  const realParkRequest = useSessionExpiryStore.getState().parkRequest
+
   beforeEach(() => {
     vi.clearAllMocks()
+    mockParkRequest.mockReset()
+    useSessionExpiryStore.setState({
+      ...useSessionExpiryStore.getInitialState(),
+      parkRequest: mockParkRequest,
+    })
     // clearAllMocks doesn't reset mockReturnValue, so re-default the active user
     // to "signed out" each test (guard tests override it explicitly).
     mockGetActiveUserId.mockReturnValue(null)
@@ -342,6 +343,134 @@ describe('setupAuthInterceptor', () => {
     })
   })
 
+  describe('401s during and after account deletion', () => {
+    function install(getToken: () => Promise<string | null>): (error: unknown) => unknown {
+      mockParkRequest.mockImplementation((...args: Parameters<typeof realParkRequest>) => {
+        const parked = realParkRequest(...args)
+        queueMicrotask(() => useSessionExpiryStore.getState().reset())
+        return parked
+      })
+      setupAuthInterceptor(getToken, mockOnAccountDeleted, mockGetActiveUserId)
+      const handler = getErrorHandler()
+      if (!handler) throw new Error('No response interceptor')
+      return handler
+    }
+
+    function unauthorized(sender: string, errorCode?: string): unknown {
+      return {
+        response: { status: 401, data: { error_code: errorCode } },
+        config: { headers: {}, _senderUserId: sender },
+      }
+    }
+
+    it.each([
+      { label: 'during the hold', pending: true, active: null },
+      { label: 'after the confirmation page mounts', pending: false, active: null },
+      { label: 'after B signs in', pending: false, active: 'userB' },
+    ])("rejects A's generic 401 $label without raising expiry", async ({ pending, active }) => {
+      useSessionExpiryStore.setState({ deletionPending: pending, deletingUserId: 'userA' })
+      mockGetActiveUserId.mockReturnValue(active)
+      const token = vi.fn().mockResolvedValue(null)
+      const handle = install(token)
+      const expired: boolean[] = []
+      const unsubscribe = useSessionExpiryStore.subscribe((state) => expired.push(state.expired))
+      try {
+        const error = unauthorized('userA')
+        await expect(handle(error)).rejects.toBe(error)
+        expect(expired).not.toContain(true)
+        expect(useSessionExpiryStore.getState().expired).toBe(false)
+        expect(token).not.toHaveBeenCalled()
+        expect(mockParkRequest).not.toHaveBeenCalled()
+      } finally {
+        unsubscribe()
+      }
+    })
+
+    it("parks B's 401 and raises expiry while A's deletion is pending", async () => {
+      useSessionExpiryStore.setState({ deletionPending: true, deletingUserId: 'userA' })
+      mockGetActiveUserId.mockReturnValue('userB')
+      const handle = install(vi.fn().mockResolvedValue(null))
+      const expired: boolean[] = []
+      const unsubscribe = useSessionExpiryStore.subscribe((state) => expired.push(state.expired))
+      try {
+        const error = unauthorized('userB')
+        await expect(handle(error)).rejects.toBe(error)
+        expect(expired).toContain(true)
+        expect(mockParkRequest).toHaveBeenCalledTimes(1)
+      } finally {
+        unsubscribe()
+      }
+    })
+
+    it("does not refresh or replay A's 401 with B's available token", async () => {
+      useSessionExpiryStore.setState({ deletionPending: false, deletingUserId: 'userA' })
+      mockGetActiveUserId.mockReturnValue('userB')
+      const token = vi.fn().mockResolvedValue(fakeJwt('userB'))
+      const handle = install(token)
+      const replay = vi.spyOn(api, 'request').mockResolvedValue({ data: 'wrong account' })
+      try {
+        const error = unauthorized('userA')
+        await expect(handle(error)).rejects.toBe(error)
+        expect(token).not.toHaveBeenCalled()
+        expect(replay).not.toHaveBeenCalled()
+        expect(useSessionExpiryStore.getState().expired).toBe(false)
+      } finally {
+        replay.mockRestore()
+      }
+    })
+
+    it('rejects a refresh already in flight when its sender begins deletion', async () => {
+      let resolveRefresh!: (token: string | null) => void
+      const refresh = new Promise<string | null>((resolve) => { resolveRefresh = resolve })
+      const token = vi.fn(() => refresh)
+      const handle = install(token)
+      const replay = vi.spyOn(api, 'request').mockResolvedValue({ data: 'wrong account' })
+      try {
+        const error = unauthorized('userA')
+        const outcome = expect(handle(error)).rejects.toBe(error)
+        expect(token).toHaveBeenCalledWith({ skipCache: true })
+        useSessionExpiryStore.setState({ deletionPending: true, deletingUserId: 'userA' })
+        mockGetActiveUserId.mockReturnValue('userB')
+        resolveRefresh(fakeJwt('userB'))
+
+        await outcome
+        expect(replay).not.toHaveBeenCalled()
+        expect(useSessionExpiryStore.getState().expired).toBe(false)
+      } finally {
+        replay.mockRestore()
+      }
+    })
+
+    it('does not raise expiry when an in-flight refresh rejects after its sender begins deletion', async () => {
+      let rejectRefresh!: (error: Error) => void
+      const refresh = new Promise<string | null>((_resolve, reject) => { rejectRefresh = reject })
+      const handle = install(() => refresh)
+      const expired: boolean[] = []
+      const unsubscribe = useSessionExpiryStore.subscribe((state) => expired.push(state.expired))
+      const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+      try {
+        const error = unauthorized('userA')
+        const outcome = expect(handle(error)).rejects.toBe(error)
+        useSessionExpiryStore.setState({ deletionPending: true, deletingUserId: 'userA' })
+        rejectRefresh(new Error('Refresh failed'))
+        await outcome
+        expect(expired).not.toContain(true)
+        expect(useSessionExpiryStore.getState().pending).toHaveLength(0)
+      } finally {
+        unsubscribe()
+        log.mockRestore()
+      }
+    })
+
+    it('does not run terminal teardown twice for a page-initiated deletion', async () => {
+      useSessionExpiryStore.setState({ deletionPending: true, deletingUserId: 'userA' })
+      const handle = install(vi.fn())
+      const error = unauthorized('userA', 'account_deleted')
+      await expect(handle(error)).rejects.toBe(error)
+      expect(mockOnAccountDeleted).not.toHaveBeenCalled()
+    })
+  })
+
   describe('account_deleted terminal 401', () => {
     it('hands off to onAccountDeleted and rejects — no refresh, no park', async () => {
       const mockGetToken = vi.fn().mockResolvedValue('fresh-token')
@@ -437,7 +566,7 @@ describe('setupAuthInterceptor', () => {
         await expect(errorHandler(mockError)).rejects.toBe(mockError)
       }
 
-      expect(mockOnAccountDeleted).toHaveBeenCalledTimes(1)
+      expect(mockOnAccountDeleted).toHaveBeenCalledExactlyOnceWith('userA')
     })
 
     it('does NOT tear down when the sender is unverifiable and a user is active (fail closed)', async () => {
@@ -486,10 +615,9 @@ describe('setupAuthInterceptor', () => {
 
     it('retries a later response for the same identity if the first teardown throws', async () => {
       mockGetActiveUserId.mockReturnValue('userA')
-      // First invocation throws (e.g. navigate fails); it must NOT latch the
-      // identity off permanently — a later response for the same id retries.
+      // A teardown failure must leave later responses for this account eligible to retry it.
       mockOnAccountDeleted.mockImplementationOnce(() => {
-        throw new Error('nav boom')
+        throw new Error('teardown failed')
       })
       setupAuthInterceptor(vi.fn(), mockOnAccountDeleted, mockGetActiveUserId)
       const errorHandler = getErrorHandler()

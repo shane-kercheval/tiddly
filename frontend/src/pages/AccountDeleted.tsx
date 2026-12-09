@@ -1,43 +1,35 @@
-import { useEffect, type ReactNode } from 'react'
-import { useSessionExpiryStore } from '../stores/sessionExpiryStore'
+import { useEffect, useRef, type ReactNode } from 'react'
+import { AppleRevocationInstructions } from '../components/AppleRevocationInstructions'
+import { usePageTitle } from '../hooks/usePageTitle'
 
-/**
- * Terminal screen shown after an account is deleted.
- *
- * A deleted account's still-valid token gets a terminal `account_deleted` 401
- * (see services/api.tsx and the account-deletion teardown in AuthProvider).
- * That path signs the user out, clears their local state, and lands here. This
- * is deliberately a plain, signed-out route — re-authenticating can never
- * succeed for a deleted identity, so there is no sign-in path here; the copy is
- * restrained (no data-permanence claims) and the only action is going home.
- */
 export function AccountDeleted(): ReactNode {
-  // The unsaved-changes blocker exemption's only job was to let the one forced
-  // navigation here through; consume it on arrival so a later same-session
-  // sign-in gets normal unsaved-change protection back (matters especially if
-  // sign-out failed and the user is briefly still authenticated).
-  const clearAccountDeleted = useSessionExpiryStore((state) => state.clearAccountDeleted)
+  usePageTitle('Account deleted')
+  const heading = useRef<HTMLHeadingElement>(null)
   useEffect(() => {
-    clearAccountDeleted()
-  }, [clearAccountDeleted])
+    heading.current?.focus()
+  }, [])
 
   return (
-    <div className="flex min-h-[60vh] items-center justify-center px-4">
+    <main className="flex min-h-[60vh] items-center justify-center px-4">
       <div className="w-full max-w-md rounded-lg border border-gray-200 bg-white p-8 text-center">
-        <h1 className="text-xl font-semibold text-gray-900">Account deleted</h1>
+        <h1 ref={heading} tabIndex={-1} className="text-xl font-semibold text-gray-900">Account deleted</h1>
         <p className="mt-3 text-gray-600">
           Your Tiddly account has been deleted.
         </p>
-        {/* A full reload (not an SPA link) so that if sign-out failed and the
-            client is briefly still authenticated, the homepage gets a clean
-            re-init and Clerk re-detects the deleted session. */}
+        <p className="mt-3 text-gray-600">
+          If you use the Tiddly iOS app, return to it and tap Clear this phone and sign out.
+        </p>
+        <div className="mt-6 text-left">
+          <AppleRevocationInstructions />
+        </div>
+        {/* A full reload lets Clerk recheck the session before the homepage decides where to send the user. */}
         <a
           href="/"
-          className="mt-6 inline-block rounded-lg bg-gray-900 px-4 py-2 text-sm font-medium text-white hover:bg-gray-800"
+          className="mt-6 inline-flex min-h-11 items-center rounded-lg bg-gray-900 px-4 text-sm font-medium text-white hover:bg-gray-800"
         >
           Return to homepage
         </a>
       </div>
-    </div>
+    </main>
   )
 }

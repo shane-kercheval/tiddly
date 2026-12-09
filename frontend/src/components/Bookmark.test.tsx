@@ -10,9 +10,13 @@ import { useRef } from 'react'
 import userEvent from '@testing-library/user-event'
 import axios from 'axios'
 import { renderWithRouter } from '../test-utils'
+import { runAccountDeletedTeardown } from '../utils/accountDeletedTeardown'
+import { replaceLocation } from '../utils/replaceLocation'
 import { Bookmark } from './Bookmark'
 import { createContentComponentTests } from './__tests__/createContentComponentTests'
 import type { Bookmark as BookmarkType, TagCount } from '../types'
+
+vi.mock('../utils/replaceLocation', () => ({ replaceLocation: vi.fn() }))
 
 // Mock axios.isAxiosError
 vi.mock('axios', async () => {
@@ -179,6 +183,52 @@ createContentComponentTests({
 
   afterEach(() => {
     vi.useRealTimers()
+  })
+
+  it.each(['takeover', 'replacement failure'])('bypasses beforeunload only during confirmed deletion (%s)', async (outcome) => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+    renderWithRouter(
+      <Bookmark
+        bookmark={mockBookmark}
+        tagSuggestions={mockTagSuggestions}
+        onSave={mockOnSave}
+        onClose={mockOnClose}
+      />
+    )
+    await user.type(screen.getByPlaceholderText('https://example.com'), 'edited')
+
+    const dispatchUnload = (): boolean => window.dispatchEvent(new Event('beforeunload', { cancelable: true }))
+    expect(dispatchUnload()).toBe(false)
+    type User = { id: string } | null
+    let identityChanged!: (resources: { user: User }) => void
+    const clerk = {
+      user: { id: 'userA' } as User,
+      signOut: vi.fn().mockResolvedValue(undefined),
+      addListener: (listener: typeof identityChanged) => {
+        identityChanged = listener
+        return () => {}
+      },
+    }
+    const duringReplacement = vi.fn()
+    vi.mocked(replaceLocation).mockImplementationOnce(() => {
+      duringReplacement(dispatchUnload())
+      if (outcome === 'replacement failure') throw new Error('Replacement blocked')
+    })
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      runAccountDeletedTeardown({ targetUserId: 'userA', clerk })
+      expect(replaceLocation).toHaveBeenCalledExactlyOnceWith('/account-deleted')
+      expect(duringReplacement).toHaveBeenCalledExactlyOnceWith(true)
+      if (outcome === 'takeover') {
+        clerk.user = { id: 'userB' }
+        identityChanged({ user: clerk.user })
+      }
+      expect(dispatchUnload()).toBe(false)
+      expect(clerk.signOut).not.toHaveBeenCalled()
+    } finally {
+      window.dispatchEvent(new Event('pagehide'))
+      warn.mockRestore()
+    }
   })
 
   describe('URL field', () => {

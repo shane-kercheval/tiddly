@@ -21,13 +21,9 @@ export default defineConfig([
     },
   },
   {
-    // Auth-provider seam boundary: SDK hooks/logic live ONLY in
-    // AuthProvider.tsx (and its test, which mocks the SDK to test the seam
-    // wiring itself); everything else consumes useAuthStatus()/useAuthActions(),
-    // so swapping the provider touches one module. Two deliberate exceptions
-    // for prebuilt provider UI that cannot be expressed through the seam:
-    // SessionExpiredDialog (mounts <SignIn> for in-place re-auth) and
-    // SettingsAccount (mounts <UserProfile />).
+    // The auth seam keeps provider-specific code in AuthProvider. Four production
+    // exceptions need Clerk directly: SessionExpiredDialog and SettingsAccount mount Clerk UI,
+    // DeleteAccountPage uses Clerk's reverification wrapper, and accountDeletionAttempt interprets its results.
     files: ['**/*.{ts,tsx}'],
     ignores: [
       'src/components/AuthProvider.tsx',
@@ -35,6 +31,9 @@ export default defineConfig([
       'src/components/SessionExpiredDialog.tsx',
       'src/components/SessionExpiredDialog.test.tsx',
       'src/pages/settings/SettingsAccount.tsx',
+      'src/pages/DeleteAccountPage.tsx',
+      'src/pages/DeleteAccountPage.test.tsx',
+      'src/utils/accountDeletionAttempt.ts',
     ],
     rules: {
       'no-restricted-imports': [
@@ -42,16 +41,15 @@ export default defineConfig([
         {
           paths: [
             {
-              name: '@clerk/clerk-react',
-              message:
-                'Import the auth seam (hooks/useAuthStatus, hooks/useAuthActions) instead — only AuthProvider.tsx (and the two prebuilt-UI mounts) may touch the provider SDK.',
-            },
-            {
               name: '@auth0/auth0-react',
               message:
-                'Auth0 was removed in the Clerk migration (M3) — use the auth seam.',
+                'Auth0 was removed. Use the auth seam.',
             },
           ],
+          patterns: [{
+            group: ['@clerk/**'],
+            message: 'Use the auth seam (hooks/useAuthStatus, hooks/useAuthActions). The four production exceptions to AuthProvider.tsx are SessionExpiredDialog, SettingsAccount, DeleteAccountPage, and accountDeletionAttempt.',
+          }],
         },
       ],
     },

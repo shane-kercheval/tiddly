@@ -1,12 +1,11 @@
 import { ClerkProvider, useAuth, useClerk, useUser } from '@clerk/clerk-react'
-import { useCallback, useEffect, useMemo, type ReactNode } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, type ReactNode } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { config, isDevMode } from '../config'
 import { setupAuthInterceptor } from '../services/api'
-import { useAIStore } from '../stores/aiStore'
 import { useSessionExpiryStore } from '../stores/sessionExpiryStore'
-import { clearAllDrafts } from '../utils/drafts'
-import { clearReadingModeCache } from '../utils/readingModeCache'
+import { runAccountDeletedTeardown } from '../utils/accountDeletedTeardown'
+import { resetDeletionFeedbackSession } from '../utils/accountDeletionAttempt'
 import { queryClient } from '../queryClient'
 import { toSafeReturnTo } from '../utils/returnTo'
 import { AuthSeamProvider } from './AuthSeamProvider'
@@ -83,14 +82,20 @@ const CLERK_APPEARANCE = {
  * A returnTo (sanitized here, where it becomes a navigation target) overrides
  * that.
  *
- * Deliberate logout owns all teardown (query-cache clear, session-expiry
- * state). The session-expiry path must never do any of it, because expiry
- * keeps the page and its unsaved edits in place.
+ * Session expiry keeps the query cache and parked requests for re-authentication.
+ * Deliberate logout clears both.
  */
 function AuthSeamProviderProd({ children }: AuthProviderProps): ReactNode {
-  const { isLoaded, isSignedIn, userId } = useAuth()
+  const { isLoaded, isSignedIn, sessionId, userId } = useAuth()
   const { user } = useUser()
   const clerk = useClerk()
+  const previousSessionId = useRef(sessionId)
+
+  useLayoutEffect(() => {
+    if (!isLoaded) return
+    if (isSignedIn && previousSessionId.current !== sessionId) resetDeletionFeedbackSession()
+    previousSessionId.current = sessionId
+  }, [isLoaded, isSignedIn, sessionId])
 
   const actions = useMemo<AuthActions>(
     () => ({
@@ -111,6 +116,7 @@ function AuthSeamProviderProd({ children }: AuthProviderProps): ReactNode {
         }
       },
       logout: () => {
+        resetDeletionFeedbackSession()
         queryClient.clear()
         useSessionExpiryStore.getState().reset()
         // Tell ProtectedRoute the coming signed-out transition is deliberate,
@@ -158,63 +164,9 @@ function AuthSeamProviderProd({ children }: AuthProviderProps): ReactNode {
 function AuthInterceptorSetup({ children }: AuthProviderProps): ReactNode {
   const { getToken } = useAuth()
   const clerk = useClerk()
-  const navigate = useNavigate()
-
-  // Terminal deleted-account teardown (see services/api.tsx and its cross-account
-  // guard). Marks the terminal state, clears the deleted user's persisted secrets
-  // (BYOK keys) + drafts and the in-memory query/session-expiry state,
-  // navigates to the terminal screen, and signs out.
-  //
-  // What makes the terminal screen actually reached:
-  //   1. `markAccountDeleted()` is set FIRST — the unsaved-changes blocker
-  //      (useUnsavedChangesWarning) reads it at nav time and lets THIS forced
-  //      navigation through, so a dirty editor can't trap the user on the
-  //      deleted-account page with a "discard changes?" dialog.
-  //   2. Every teardown step is best-effort AND surfaced (a failure — e.g.
-  //      localStorage unavailable — can neither abort the transition nor silently
-  //      leave a secret behind).
-  //   3. Navigation is client-side and NOT gated on sign-out (fire-and-forget,
-  //      pinned to /account-deleted), so it's reached even if sign-out fails.
-  //
-  // Accepted limitation (see utils/drafts + the migration plan): the guard in
-  // api.tsx prevents tearing down a *different, currently-active* account, but
-  // localStorage is per browser — so when the active account is the one deleted,
-  // this clear still removes any OTHER account's leftover local drafts/keys in the
-  // same browser. Worst case is loss of local unsynced data and locally-stored
-  // credentials (possibly the only copy), never a server-side/account deletion.
-  const onAccountDeleted = useCallback((): void => {
-    useSessionExpiryStore.getState().markAccountDeleted()
-    const safe = (label: string, fn: () => void): void => {
-      try {
-        fn()
-      } catch (err) {
-        console.warn(
-          `[account-deletion] teardown step "${label}" failed`,
-          err instanceof Error ? err.name : String(err),
-        )
-      }
-    }
-    safe('clear-queries', () => queryClient.clear())
-    safe('clear-byok-keys', () => useAIStore.getState().clearAllKeys())
-    safe('clear-drafts', clearAllDrafts)
-    safe('clear-reading-mode-cache', clearReadingModeCache)
-    safe('reset-session-expiry', () => useSessionExpiryStore.getState().reset())
-    safe('begin-deliberate-logout', () => useSessionExpiryStore.getState().beginDeliberateLogout())
-    // `replace` so Back doesn't return to the dead session.
-    navigate('/account-deleted', { replace: true })
-    // Fire-and-forget sign-out, pinned to the terminal page so a Clerk default
-    // redirect can't bounce off it. Wrapped so neither a sync throw nor a rejected
-    // promise escapes; navigation already happened above.
-    safe('sign-out', () =>
-      void Promise.resolve(clerk.signOut({ redirectUrl: '/account-deleted' })).catch(
-        (err: unknown) =>
-          console.warn(
-            '[account-deletion] sign-out failed',
-            err instanceof Error ? err.name : String(err),
-          ),
-      ),
-    )
-  }, [clerk, navigate])
+  const onAccountDeleted = useCallback((targetUserId: string | null): void => {
+    runAccountDeletedTeardown({ targetUserId, clerk })
+  }, [clerk])
 
   useEffect(() => {
     if (isDevMode) return undefined

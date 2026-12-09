@@ -2,6 +2,7 @@ import axios, { type AxiosError, type InternalAxiosRequestConfig } from 'axios'
 import toast from 'react-hot-toast'
 import { config, isDevMode } from '../config'
 import { useSessionExpiryStore } from '../stores/sessionExpiryStore'
+import { accountDeletionEvidence } from '../utils/accountDeletionSignals'
 
 /**
  * Axios instance configured with the API base URL.
@@ -76,27 +77,12 @@ export interface PolicyVersions {
  * Sets up auth interceptors on the API instance.
  * Should be called once when the Clerk context is available.
  *
- * 401 Retry Strategy (the observable contract — one retry, then the expiry path):
- * When a request fails with 401, we retry once with `skipCache: true` to force
- * a freshly-minted session token instead of the ~60s cached one — this covers
- * a token that expired in flight. If the retry also 401s (or no token can be
- * minted at all), the session itself is gone.
+ * Retry an ordinary 401 once with a fresh token, sharing any refresh in flight.
+ * If the session is expired, park the request for in-place sign-in so the editor
+ * and its unsaved work stay mounted.
  *
- * Session expiry does NOT log the user out (plan M3 step 7): the request is
- * parked in the session-expiry store, the in-place re-auth dialog opens, and
- * on successful sign-in the parked request retries automatically — the save
- * the user attempted completes with nothing to redo. No navigation, no
- * queryClient.clear(); those happen only on deliberate logout.
- *
- * The shared `refreshPromise` prevents concurrent 401s from each forcing their
- * own server-side token mint - they all await the same refresh.
- *
- * Logging prefixed with [Auth] helps debug token expiration issues in production.
- *
- * A terminal `account_deleted` 401 is the exception to all of the above: the
- * account is gone, so there is nothing to refresh or re-auth into. It skips the
- * retry/park path entirely and hands off to `onAccountDeleted` (fired once, even
- * under concurrent 401s).
+ * Suppress the deleting sender's 401s even after confirmation: in-flight requests can
+ * return after the deletion attempt ends or the tab signs in as someone else.
  *
  * Returns a cleanup that ejects both interceptors, so an effect re-run (Strict
  * Mode, a `getToken` identity change) replaces rather than stacks handlers.
@@ -107,7 +93,7 @@ export interface PolicyVersions {
  */
 export function setupAuthInterceptor(
   getAccessToken: GetAccessTokenFn,
-  onAccountDeleted: () => void,
+  onAccountDeleted: (senderUserId: string | null) => void,
   getActiveUserId: () => string | null,
 ): () => void {
   refreshPromise = null
@@ -153,37 +139,24 @@ export function setupAuthInterceptor(
     (response) => response,
     async (error: AxiosError) => {
       if (error.response?.status === 401 && !isDevMode) {
-        // Terminal deleted-account 401 (M8): the token is valid but its account
-        // was deleted, so refresh/retry/re-auth can never succeed. Bypass the
-        // expiry path entirely — hand off to the seam's teardown (once, shared
-        // across concurrent 401s) and reject. Match the stable error_code, not
-        // the human-readable detail.
+        const sender = (error.config as { _senderUserId?: string | null } | undefined)?._senderUserId ?? null
+        // Match the stable error code, not the human-readable detail.
         const errorCode = (error.response.data as { error_code?: string } | undefined)?.error_code
+        if (sender !== null && sender === useSessionExpiryStore.getState().deletingUserId) {
+          if (errorCode === 'account_deleted') accountDeletionEvidence.publish(sender)
+          return Promise.reject(error)
+        }
         if (errorCode === 'account_deleted') {
-          // Cross-account guard: a deleted account's response can arrive after a
-          // DIFFERENT account has become active in this browser. Running teardown
-          // then would sign out and wipe the wrong (live) account, so tear down
-          // only when the response's identity is still the active one (or nobody
-          // is signed in). This does NOT change the browser-wide clear for the
-          // active account's own deletion (see AuthProvider / utils/drafts).
-          const sender = (error.config as { _senderUserId?: string | null } | undefined)?._senderUserId ?? null
+          // Cleanup clears shared browser data, so a stale response must not affect another signed-in account.
           const current = getActiveUserId()
-          // Fail closed: tear down only when nobody is signed in, or the response
-          // provably belongs to the still-active identity. A live user with a
-          // different-or-unverifiable sender is left untouched.
           if (current !== null && sender !== current) {
             return Promise.reject(error)
           }
           if (!handledSubjects.has(sender)) {
-            // Run synchronously so the guard check and the destructive teardown
-            // are atomic — no microtask gap in which the active identity could
-            // change before teardown fires. The Set still dedups concurrent 401s
-            // (each is a separate event that sees this synchronous add()). On
-            // failure, un-mark so a later response for this identity can retry
-            // instead of being latched off permanently.
+            // Latch before invoking teardown so concurrent 401s cannot both start it.
             handledSubjects.add(sender)
             try {
-              onAccountDeleted()
+              onAccountDeleted(sender)
             } catch (err) {
               handledSubjects.delete(sender)
               console.warn(
@@ -206,6 +179,10 @@ export function setupAuthInterceptor(
               })
             }
             const token = await refreshPromise
+            // Deletion can start while the token refresh is in flight.
+            if (sender !== null && sender === useSessionExpiryStore.getState().deletingUserId) {
+              return Promise.reject(error)
+            }
             if (token) {
               requestConfig.headers = requestConfig.headers ?? {}
               requestConfig.headers.Authorization = `Bearer ${token}`
@@ -224,7 +201,7 @@ export function setupAuthInterceptor(
         }
 
         // Session expired: park the request for automatic retry after in-place
-        // re-auth. Never navigate, never clear state here (plan M3 step 7).
+        // re-auth without unmounting the editor.
         if (requestConfig) {
           return useSessionExpiryStore.getState().parkRequest(
             () => {
@@ -235,6 +212,7 @@ export function setupAuthInterceptor(
               return api.request(requestConfig)
             },
             error,
+            sender,
           )
         }
       }

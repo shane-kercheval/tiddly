@@ -48,6 +48,7 @@
     "zustand": "^5.0.9"
   },
   "devDependencies": {
+    "@clerk/shared": "^3.47.7",
     "@eslint/js": "^9.39.1",
     "@tailwindcss/vite": "^4.1.18",
     "@tanstack/react-query-devtools": "^5.91.1",

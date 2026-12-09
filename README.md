@@ -14,6 +14,8 @@ Notes, Bookmarks, and Prompt management system; + Remote MCP Servers.
 - **Version history** - Track all changes to bookmarks, notes, and prompts. View diffs, see what made changes (e.g. agents via MCP), and restore any previous version
 - **Public sharing** - Publish any bookmark, note, or prompt to a stable, read-only public URL (no auth required). Owners control access via publish/unpublish/regenerate; tags and relationships stay private. Signed-in visitors can save their own copy
 - **Personal Access Tokens** - Programmatic API access for CLI tools and scripts
+- **Trash cleanup** - A daily job permanently deletes bookmarks, notes, and prompts that have been in Trash for more than 30 days, along with their version history.
+- **Account deletion** - In Settings, open Account and choose [Delete account](https://tiddly.me/app/delete-account) to permanently delete your account and its data.
 
 For signup/login, go to [tiddly.me](https://tiddly.me/)
 
@@ -283,8 +285,6 @@ Content exceeding these limits will be rejected with a validation error.
 
 # Limitations and Future Improvements
 
-- **No automatic trash deletion:** Trashed bookmarks are kept indefinitely until manually deleted. Future versions will automatically permanently delete items after 30 days in trash.
-- **No account deletion:** Users cannot delete their own accounts through the UI. This requires manual database operations. A self-service account deletion feature is planned.
 - **Limited data export:** Users can export bookmarks programmatically via the API with a Personal Access Token, but there's no UI-based bulk export feature. A one-click export (JSON/CSV) is planned for GDPR compliance.
 - **In-memory Rate Limiting:** Current rate limiting uses in-memory storage, which won't work across multiple instances. Future versions could use Redis or a distributed cache.
 - **Security Audit Logging:** No structured logging for security events (auth failures, IDOR attempts, token operations). Consider adding if monitoring infrastructure is in place.

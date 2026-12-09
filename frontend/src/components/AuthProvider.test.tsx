@@ -11,7 +11,9 @@ import { useAuthActions } from '../hooks/useAuthActions'
 import { queryClient } from '../queryClient'
 import { useAIStore } from '../stores/aiStore'
 import { useSessionExpiryStore } from '../stores/sessionExpiryStore'
+import { observeDeletionPage, runDeletionAttempt, useDeletionAttemptStore } from '../utils/accountDeletionAttempt'
 import { readReadingMode, writeReadingMode } from '../utils/readingModeCache'
+import { ClerkAPIResponseError } from '@clerk/shared/error'
 
 // The global setup (test/setup.ts) mocks the seam hooks module-wide; these
 // tests exist to verify the REAL seam bridge (seam call -> SDK call), so the
@@ -59,6 +61,11 @@ vi.mock('@clerk/clerk-react', () => ({
   useUser: vi.fn(),
 }))
 
+const mockReplaceLocation = vi.fn()
+vi.mock('../utils/replaceLocation', () => ({
+  replaceLocation: (path: string) => mockReplaceLocation(path),
+}))
+
 const mockNavigate = vi.fn()
 vi.mock('react-router-dom', async (importOriginal) => ({
   ...(await importOriginal<typeof import('react-router-dom')>()),
@@ -92,8 +99,8 @@ function SeamProbe(): ReactNode {
   )
 }
 
-function renderWithProbe(): void {
-  render(
+function probeTree(): ReactNode {
+  return (
     <MemoryRouter>
       <AuthProvider>
         <SeamProbe />
@@ -102,9 +109,16 @@ function renderWithProbe(): void {
   )
 }
 
+function renderWithProbe(): ReturnType<typeof render> {
+  return render(probeTree())
+}
+
 describe('AuthProvider', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    mockReplaceLocation.mockReset()
+    mockSignOut.mockReset().mockResolvedValue(undefined)
+    mockNavigate.mockReset()
     mockIsDevMode = false
     vi.mocked(useAuth).mockReturnValue({
       isLoaded: true,
@@ -119,6 +133,7 @@ describe('AuthProvider', () => {
       openSignIn: mockOpenSignIn,
       openSignUp: mockOpenSignUp,
       signOut: mockSignOut,
+      addListener: vi.fn(() => () => {}),
       status: 'ready',
     } as unknown as ReturnType<typeof useClerk>)
   })
@@ -140,18 +155,144 @@ describe('AuthProvider', () => {
     expect(mockGetToken).toHaveBeenCalledWith({ skipCache: true })
   })
 
+  describe('deletion feedback at the auth boundary', () => {
+    const account = { id: 'user_clerk123' }
+    const outcomes = [
+      { kind: 'failed', message: "You're offline." },
+      { kind: 'failed', message: 'Account deletion is disabled.' },
+      { kind: 'unconfirmed' },
+    ] as const
+
+    function setSession(sessionId: string | null): void {
+      vi.mocked(useAuth).mockReturnValue({
+        ...vi.mocked(useAuth)(), isSignedIn: sessionId !== null, sessionId, userId: sessionId ? account.id : null,
+      } as ReturnType<typeof useAuth>)
+    }
+
+    beforeEach(() => setSession('original-session'))
+
+    afterEach(() => {
+      useDeletionAttemptStore.setState(useDeletionAttemptStore.getInitialState(), true)
+      useSessionExpiryStore.setState(useSessionExpiryStore.getInitialState(), true)
+    })
+
+    it.each(outcomes)('clears a settled outcome on app logout (%o)', async (status) => {
+      useDeletionAttemptStore.setState({ current: { owner: Symbol(), userId: account.id, status } })
+      renderWithProbe()
+
+      await userEvent.click(screen.getByRole('button', { name: 'seam-logout' }))
+
+      expect(useDeletionAttemptStore.getState().current).toBeNull()
+    })
+
+    it.each(outcomes)('clears a settled outcome on fresh sign-in with the deletion page unmounted (%o)', (status) => {
+      useDeletionAttemptStore.setState({ current: { owner: Symbol(), userId: account.id, status } })
+      const { rerender } = renderWithProbe()
+      setSession(null)
+      rerender(probeTree())
+      setSession('fresh-session')
+      rerender(probeTree())
+
+      expect(useDeletionAttemptStore.getState().current).toBeNull()
+    })
+
+    it.each(['app logout and sign-in', 'in-place sign-in'])(
+      'keeps a sent request in flight across %s but drops its late refusal',
+      async (boundary) => {
+        const clerk = { user: account, addListener: () => () => {} }
+        let refuse!: (error: Error) => void
+        const deleteAccount = vi.fn(() => new Promise<void>((_resolve, reject) => { refuse = reject }))
+        const { rerender } = renderWithProbe()
+        const attempt = runDeletionAttempt({
+          target: { ...account, delete: deleteAccount },
+          clerk,
+          verify: (send) => send(),
+          pageLifetime: new AbortController().signal,
+        })
+        try {
+          if (boundary === 'app logout and sign-in') {
+            await userEvent.click(screen.getByRole('button', { name: 'seam-logout' }))
+            expect(useDeletionAttemptStore.getState().current?.status.kind).toBe('pending')
+          }
+          setSession(null)
+          rerender(probeTree())
+          setSession('fresh-session')
+          rerender(probeTree())
+          expect(useDeletionAttemptStore.getState().current?.status.kind).toBe('pending')
+          expect(useSessionExpiryStore.getState().deletionPending).toBe(true)
+        } finally {
+          refuse(new ClerkAPIResponseError('Account deletion is disabled.', { status: 403, data: [] }))
+          await attempt
+        }
+
+        expect(deleteAccount).toHaveBeenCalledOnce()
+        expect(useSessionExpiryStore.getState().deletionPending).toBe(false)
+        expect(useDeletionAttemptStore.getState().current).toBeNull()
+      },
+    )
+
+    it('does not publish a refusal after Clerk has replaced the session, even before React renders it', async () => {
+      const clerk = { user: account, session: { id: 'original-session' }, addListener: () => () => {} }
+      let refuse!: (error: Error) => void
+      const attempt = runDeletionAttempt({
+        target: { ...account, delete: () => new Promise<void>((_resolve, reject) => { refuse = reject }) },
+        clerk,
+        verify: (send) => send(),
+        pageLifetime: new AbortController().signal,
+      })
+
+      clerk.session = { id: 'fresh-session' }
+      refuse(new ClerkAPIResponseError('Account deletion is disabled.', { status: 403, data: [] }))
+      await attempt
+
+      expect(useSessionExpiryStore.getState().deletionPending).toBe(false)
+      expect(useDeletionAttemptStore.getState().current).toBeNull()
+    })
+
+    it('does not keep an old recovery screen when the user signs in again on the deletion page', async () => {
+      vi.useFakeTimers()
+      const page = new AbortController()
+      observeDeletionPage(page.signal)
+      const { rerender } = renderWithProbe()
+      const attempt = runDeletionAttempt({
+        target: { ...account, delete: vi.fn().mockRejectedValue(new Error('Response lost')) },
+        clerk: { user: account, addListener: () => () => {} },
+        verify: (send) => send(),
+        pageLifetime: page.signal,
+      })
+      try {
+        await vi.advanceTimersByTimeAsync(2000)
+        expect(useDeletionAttemptStore.getState().current?.status.kind).toBe('unconfirmed')
+        expect(useSessionExpiryStore.getState().deletionPending).toBe(true)
+        setSession(null)
+        rerender(probeTree())
+        setSession('fresh-session')
+        rerender(probeTree())
+        await vi.advanceTimersByTimeAsync(0)
+
+        expect(useDeletionAttemptStore.getState().current).toBeNull()
+        expect(useSessionExpiryStore.getState().deletionPending).toBe(false)
+        expect(mockReplaceLocation).not.toHaveBeenCalled()
+      } finally {
+        page.abort()
+        await attempt
+        vi.useRealTimers()
+      }
+    })
+  })
+
   describe('account-deletion terminal teardown', () => {
     afterEach(() => {
+      window.dispatchEvent(new Event('pagehide'))
       // Reset the real stores/localStorage this teardown mutates so it can't leak.
       useAIStore.getState().clearAllKeys()
       useSessionExpiryStore.getState().reset()
-      useSessionExpiryStore.getState().clearDeliberateLogout()
-      useSessionExpiryStore.setState({ accountDeleted: false })
+      useSessionExpiryStore.setState(useSessionExpiryStore.getInitialState(), true)
       localStorage.clear()
     })
 
     /** Render and return the onAccountDeleted callback the interceptor was wired with. */
-    async function getOnAccountDeleted(): Promise<() => void> {
+    async function getOnAccountDeleted(): Promise<(sender: string | null) => void> {
       render(
         <MemoryRouter>
           <AuthProvider><div /></AuthProvider>
@@ -160,8 +301,31 @@ describe('AuthProvider', () => {
       await waitFor(() => expect(setupAuthInterceptor).toHaveBeenCalled())
       const fn = vi.mocked(setupAuthInterceptor).mock.calls[0]?.[1]
       expect(fn).toBeTypeOf('function')
-      return fn as () => void
+      if (!fn) throw new Error('Interceptor was not installed')
+      return fn
     }
+
+    it('protects a different active identity and tears down for the matching sender', async () => {
+      vi.mocked(useClerk).mockReturnValue({
+        ...vi.mocked(useClerk)(),
+        user: { id: 'userB' },
+      } as ReturnType<typeof useClerk>)
+
+      const onAccountDeleted = await getOnAccountDeleted()
+      onAccountDeleted('userA')
+      expect(useSessionExpiryStore.getState().deletionConfirmation).toBeNull()
+      expect(useSessionExpiryStore.getState().deliberateLogout).toBe(false)
+      expect(queryClient.clear).not.toHaveBeenCalled()
+      expect(mockReplaceLocation).not.toHaveBeenCalled()
+      expect(mockNavigate).not.toHaveBeenCalled()
+      expect(mockSignOut).not.toHaveBeenCalled()
+
+      onAccountDeleted('userB')
+      expect(queryClient.clear).toHaveBeenCalledTimes(1)
+      expect(mockReplaceLocation).toHaveBeenCalledExactlyOnceWith('/account-deleted')
+      expect(mockNavigate).not.toHaveBeenCalled()
+      expect(mockSignOut).not.toHaveBeenCalled()
+    })
 
     it("clears the deleted user's BYOK keys + drafts + reading-mode cache and navigates to the terminal page", async () => {
       useAIStore.getState().setApiKey('suggestions', 'sk-secret')
@@ -169,26 +333,15 @@ describe('AuthProvider', () => {
       writeReadingMode('note-x', true)
 
       const onAccountDeleted = await getOnAccountDeleted()
-      onAccountDeleted()
+      onAccountDeleted(null)
 
-      // Terminal flag set (exempts the unsaved-changes blocker) before navigation.
-      expect(useSessionExpiryStore.getState().accountDeleted).toBe(true)
-      expect(mockNavigate).toHaveBeenCalledWith('/account-deleted', { replace: true })
+      expect(mockReplaceLocation).toHaveBeenCalledExactlyOnceWith('/account-deleted')
+      expect(mockNavigate).not.toHaveBeenCalled()
       expect(useAIStore.getState().useCaseConfigs.suggestions.apiKey).toBeNull()
       expect(localStorage.getItem('tiddly:draft:note:x')).toBeNull()
       expect(readReadingMode('note-x')).toBe(false)
       expect(queryClient.clear).toHaveBeenCalled()
-      // Sign-out pinned to the terminal page so Clerk can't redirect off it.
-      expect(mockSignOut).toHaveBeenCalledWith({ redirectUrl: '/account-deleted' })
-    })
-
-    it('navigates to the terminal page even when sign-out rejects', async () => {
-      mockSignOut.mockRejectedValueOnce(new Error('signout failed'))
-
-      const onAccountDeleted = await getOnAccountDeleted()
-      onAccountDeleted()
-
-      expect(mockNavigate).toHaveBeenCalledWith('/account-deleted', { replace: true })
+      expect(mockSignOut).not.toHaveBeenCalled()
     })
 
     it('still navigates when a cleanup step throws (best-effort teardown)', async () => {
@@ -197,10 +350,40 @@ describe('AuthProvider', () => {
       })
 
       const onAccountDeleted = await getOnAccountDeleted()
-      onAccountDeleted()
+      onAccountDeleted(null)
 
-      expect(mockNavigate).toHaveBeenCalledWith('/account-deleted', { replace: true })
+      expect(mockReplaceLocation).toHaveBeenCalledExactlyOnceWith('/account-deleted')
+      expect(mockNavigate).not.toHaveBeenCalled()
     })
+    it('preserves the confirmation but no longer bypasses unload when replacement throws', async () => {
+      mockReplaceLocation.mockImplementationOnce(() => { throw new Error('Navigation blocked') })
+      const onAccountDeleted = await getOnAccountDeleted()
+      onAccountDeleted(null)
+
+      expect(mockSignOut).not.toHaveBeenCalled()
+      expect(mockReplaceLocation).toHaveBeenCalledExactlyOnceWith('/account-deleted')
+      expect(useSessionExpiryStore.getState()).toMatchObject({
+        deletionConfirmation: { leaving: false },
+      })
+      expect(mockNavigate).not.toHaveBeenCalled()
+    })
+
+    it("does not leave A's terminal state or replace the page if B takes over during cleanup", async () => {
+      const clerk = vi.mocked(useClerk)()
+      const accountA = { id: 'userA' } as NonNullable<typeof clerk.user>
+      const accountB = { id: 'userB' } as NonNullable<typeof clerk.user>
+      const exposedClerk = { ...clerk, user: accountA }
+      vi.mocked(useClerk).mockReturnValue(exposedClerk)
+      vi.mocked(queryClient.clear).mockImplementationOnce(() => { exposedClerk.user = accountB })
+
+      const onAccountDeleted = await getOnAccountDeleted()
+      onAccountDeleted('userA')
+
+      expect(mockReplaceLocation).not.toHaveBeenCalled()
+      expect(mockSignOut).not.toHaveBeenCalled()
+      expect(useSessionExpiryStore.getState().deletionConfirmation).toBeNull()
+    })
+
   })
 
   it('router bridge treats same-location navigation as a no-op', () => {

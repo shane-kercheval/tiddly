@@ -106,7 +106,7 @@ flowchart LR
 - Data fetching: TanStack React Query v5 with a shared `queryClient`; hooks grouped by domain (`useBookmarksQuery`, `useBookmarkMutations`, ...)
 - Routing: React Router v7 with `createBrowserRouter`; top-level regions include the content views (`/bookmarks`, `/notes`, `/prompts`), settings, docs hub, and public marketing pages
 - Editor: Milkdown (markdown) for notes/descriptions; CodeMirror with Nunjucks highlighting for prompt templates
-- Auth: `@clerk/clerk-react` (modal sign-in/sign-up; ~60s session tokens auto-refreshed by clerk-js — no client-held refresh token); axios interceptor fetches `getToken()` per request, retries a 401 once with `skipCache: true`, then parks the request in the session-expiry store for in-place re-auth (never logout/navigation on expiry — teardown happens only on deliberate logout). A signed-out visit to an `/app` URL redirects to `/?returnTo=<that URL>` so sign-in returns the user there, and `utils/returnTo.ts` accepts only targets under `/app`. The auth-provider SDK is lint-restricted to `AuthProvider.tsx` plus the two prebuilt-UI mounts (`SessionExpiredDialog`, `SettingsAccount`).
+- Web auth uses `@clerk/clerk-react` for modal sign-in and sign-up. Clerk refreshes its session tokens in the background. The Axios interceptor calls `getToken()` per request. For a session-expiry 401, it retries once with `skipCache: true` and then parks the request for in-place sign-in. Ordinary expiry keeps the current page and its state instead of signing the user out or navigating away. A signed-out visit to an `/app` URL redirects to `/?returnTo=<that URL>` so sign-in returns the user there, and `utils/returnTo.ts` accepts only targets under `/app`. ESLint restricts the Clerk SDK and its subpath imports to `AuthProvider.tsx` and four production exceptions. `SessionExpiredDialog` and `SettingsAccount` mount Clerk UI, `DeleteAccountPage` uses Clerk's reverification wrapper, and `accountDeletionAttempt` interprets the SDK's errors.
 - Error handling: axios response interceptor centralizes 401 (re-auth), 402 (quota), 429 (rate limit)
 - Every request sends `X-Request-Source: web` for server-side audit/source detection
 
@@ -280,6 +280,8 @@ Policy acceptance is **not** part of this pipeline. The blocking consent gate (H
 - `get_current_user_ai` — session-only, no *global* rate limit. AI endpoints apply a separate `AI_PLATFORM`/`AI_BYOK` bucket.
 
 ### Inbound webhooks (Clerk → backend)
+
+The web page at `/app/delete-account` calls Clerk's `user.delete()`, and the `user.deleted` webhook removes the account's data from Tiddly.
 
 `POST /webhooks/clerk` (`api/routers/webhooks.py`) is the first **inbound provider-calls-us** surface: Clerk (via Svix) delivers events to it. Currently subscribed to `user.deleted` only — the account-deletion sync (a Clerk-side deletion removes the identity; this handler removes the data). Design rules, in order of importance:
 
@@ -622,6 +624,7 @@ A grab-bag of non-obvious invariants and constraints — if you're about to chan
 - **The hourly flush treats any `user_id` it cannot see in `users` as absent and drops its past-hour bucket.** A user row created by a request that has not committed yet is invisible to it, so the `:30` schedule makes losing a new user's first bucket unlikely rather than impossible, and moving the cron to `:00` or running it by hand right after an hour boundary shortens that margin.
 - **A new user's first API request, if it records an AI cost and then fails (for example after an LLM parse error), rolls back the new `users` row and leaves its bucket under that `user_id`.** Because a retry creates the user under a new UUID, the hourly flush drops that bucket and the daily sweep removes any older rows left by that path, since both match any `user_id` with no row in `users`.
 - **Do not shorten the `deleted_identities` retention below the longest token lifetime.** A swept tombstone reopens the JIT-resurrection hole for any still-valid token of a deleted account; the 30-day retention (tasks/cleanup.py) is a comfortable multiple of the ~1-day Clerk maximum.
+- **Every `beforeunload` prompt must return early when `isLeavingDeletedAccount()` is true.** Otherwise, a confirmed deletion shows "Leave site?" when it loads the confirmation page.
 - Rate limiting is single-instance. If the API ever scales horizontally, the Redis-backed path must be the only path — the in-memory fallback permits per-instance quota.
 - Middleware order matters (§10). `RateLimitHeadersMiddleware` depends on state populated by the auth/rate-limit dependency and must remain innermost. Reordering the middleware stack will silently break rate-limit headers in any short-circuit path.
 - AI endpoints are **session-only** (PATs → 403). This is deliberate defense-in-depth against accidental automation of cost-incurring calls; don't "helpfully" flip `allow_pat=True` on `get_current_user_ai` without considering the abuse/cost model.

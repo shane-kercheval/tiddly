@@ -1,10 +1,11 @@
-import { Navigate, Outlet, useLocation } from 'react-router-dom'
+import { matchPath, Navigate, Outlet, useLocation } from 'react-router-dom'
 import { useEffect, useState } from 'react'
 import type { ReactNode } from 'react'
 import { isDevMode } from '../config'
 import { LoadingSpinnerPage } from './ui'
 import { useAuthStatus } from '../hooks/useAuthStatus'
 import { useSessionExpiryStore } from '../stores/sessionExpiryStore'
+import { DELETE_ACCOUNT_PATH } from '../utils/accountDeletionSignals'
 import type { ReturnToNavigationState } from '../utils/returnTo'
 
 /**
@@ -30,38 +31,44 @@ function AuthErrorDisplay({ message }: { message: string }): ReactNode {
 }
 
 /**
- * Protected route wrapper that requires authentication (production mode).
- *
- * Two different unauthenticated states, two different behaviors (the
- * session-expiry contract requires no navigation on mid-use expiry):
- * - ARRIVED signed-out: a cold visit redirects to `/?returnTo=...` with
- *   `{ autoOpenSignIn: true }` so the deep link survives sign-in; a
- *   deliberate logout redirects to plain `/` with no target or state.
- * - BECAME signed-out mid-use (session expired or was revoked; Clerk's
- *   background refresh flips the client signed-out even before any API 401):
- *   stay mounted (unmounting destroys in-memory editor state) and raise the
- *   in-place re-auth dialog.
+ * Cold signed-out visits go through sign-in, but mid-use expiry opens an in-place dialog to preserve editor state.
+ * The Delete account page stays mounted without the expiry dialog when the account being deleted signs out.
  */
 function AuthenticatedRoute(): ReactNode {
-  const { isAuthenticated, isLoading, error } = useAuthStatus()
+  const { isAuthenticated, isLoading, error, userId } = useAuthStatus()
   const location = useLocation()
   const markExpired = useSessionExpiryStore((state) => state.markExpired)
   const deliberateLogout = useSessionExpiryStore((state) => state.deliberateLogout)
+  const deletionPending = useSessionExpiryStore((state) => state.deletionPending)
+  const deletingUserId = useSessionExpiryStore((state) => state.deletingUserId)
   // Sticky "has been signed in during this mount" — render-adjust pattern,
   // so the became-signed-out decision is available in the same render.
   const [wasAuthenticated, setWasAuthenticated] = useState(isAuthenticated)
+  // Clerk clears userId at sign-out, so keep the identity whose session just ended.
+  const [lastUserId, setLastUserId] = useState(isAuthenticated ? userId : null)
+  if (isAuthenticated && userId !== null && userId !== lastUserId) {
+    setLastUserId(userId)
+  }
   if (isAuthenticated && !wasAuthenticated) {
     setWasAuthenticated(true)
   }
 
+  const onDeletionPage = matchPath(DELETE_ACCOUNT_PATH, location.pathname) !== null
+  const accountInTab = isAuthenticated ? userId : lastUserId
+  const holdingForDeletion =
+    onDeletionPage && deletionPending && deletingUserId !== null && accountInTab === deletingUserId
   const sessionDiedMidUse =
-    !isAuthenticated && wasAuthenticated && !deliberateLogout
+    !isAuthenticated && wasAuthenticated && !deliberateLogout && !holdingForDeletion
 
   useEffect(() => {
     if (sessionDiedMidUse) {
       markExpired()
     }
   }, [sessionDiedMidUse, markExpired])
+
+  if (holdingForDeletion) {
+    return <Outlet />
+  }
 
   if (isLoading) {
     return <LoadingSpinnerPage label="Authenticating..." />
