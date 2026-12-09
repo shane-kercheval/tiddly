@@ -1266,6 +1266,90 @@ describe('DeleteAccountPage', () => {
     expect(localStorage.getItem(draftKey)).toBe('draft')
   })
 
+  it('does not count Clerk losing A more than two seconds before the deletion resolves', async () => {
+    vi.useFakeTimers()
+    const resolve = holdDelete(accountA)
+    localStorage.setItem(draftKey, 'draft')
+    const { rerender } = render(memoryTree())
+    confirmWith()
+    await act(async () => {
+      switchIdentity(null)
+      rerender(memoryTree())
+      await vi.advanceTimersByTimeAsync(3000)
+    })
+
+    await act(async () => {
+      resolve()
+      await vi.advanceTimersByTimeAsync(3000)
+    })
+    expect(replaceLocation).not.toHaveBeenCalled()
+    expect(screen.getByRole('heading', { name: 'Deletion could not be confirmed' })).toBeInTheDocument()
+    expect(localStorage.getItem(draftKey)).toBe('draft')
+  })
+
+  it('times a sign-out from its first signed-out update, not from a repeat', async () => {
+    vi.useFakeTimers()
+    const resolve = holdDelete(accountA)
+    localStorage.setItem(draftKey, 'draft')
+    const { rerender } = render(memoryTree())
+    confirmWith()
+    await act(async () => {
+      switchIdentity(null)
+      rerender(memoryTree())
+      await vi.advanceTimersByTimeAsync(2500)
+    })
+    await act(async () => {
+      switchIdentity(null)
+      await vi.advanceTimersByTimeAsync(500)
+    })
+
+    await act(async () => {
+      resolve()
+      await vi.advanceTimersByTimeAsync(3000)
+    })
+    expect(replaceLocation).not.toHaveBeenCalled()
+    expect(screen.getByRole('heading', { name: 'Deletion could not be confirmed' })).toBeInTheDocument()
+    expect(localStorage.getItem(draftKey)).toBe('draft')
+  })
+
+  it('counts Clerk losing A within two seconds before the deletion resolves', async () => {
+    vi.useFakeTimers()
+    const resolve = holdDelete(accountA)
+    localStorage.setItem(draftKey, 'draft')
+    const { rerender } = render(memoryTree())
+    confirmWith()
+    await act(async () => {
+      switchIdentity(null)
+      rerender(memoryTree())
+      await vi.advanceTimersByTimeAsync(1000)
+    })
+
+    await act(async () => resolve())
+    expect(replaceLocation).toHaveBeenCalledExactlyOnceWith('/account-deleted')
+    expect(localStorage.getItem(draftKey)).toBeNull()
+  })
+
+  it('times a sign-out from when A last left Clerk, not from an earlier sign-out A returned from', async () => {
+    vi.useFakeTimers()
+    const resolve = holdDelete(accountA)
+    localStorage.setItem(draftKey, 'draft')
+    const { rerender } = render(memoryTree())
+    confirmWith()
+    await act(async () => {
+      switchIdentity(null)
+      rerender(memoryTree())
+      await vi.advanceTimersByTimeAsync(3000)
+    })
+    await act(async () => {
+      switchIdentity(accountA)
+      rerender(memoryTree())
+    })
+
+    await act(async () => resolve())
+    expect(replaceLocation).toHaveBeenCalledExactlyOnceWith('/account-deleted')
+    expect(localStorage.getItem(draftKey)).toBeNull()
+  })
+
   it('focuses the unconfirmed heading and announces the outcome when it replaces the form', async () => {
     vi.useFakeTimers()
     vi.mocked(accountA.delete).mockRejectedValueOnce(new Error('Response lost'))

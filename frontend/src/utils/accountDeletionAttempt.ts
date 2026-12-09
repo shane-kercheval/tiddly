@@ -63,13 +63,24 @@ export function resetDeletionFeedbackSession(): void {
   }
 }
 
-function hasDeletionEvidence(
-  clerk: DeletionClerk, targetId: string, backendConfirmed: boolean, acceptClerkState: boolean,
-): boolean {
-  if (backendConfirmed) return true
-  if (!acceptClerkState || clerk.user === undefined || clerk.user?.id === targetId) return false
+function targetLeftClerk(clerk: DeletionClerk, targetId: string): boolean {
+  if (clerk.user === undefined || clerk.user?.id === targetId) return false
   const sessions = clerk.client?.signedInSessions
   return sessions != null && !sessions.some((session) => session.user?.id === targetId)
+}
+
+function targetInClerk(clerk: DeletionClerk, targetId: string): boolean {
+  return clerk.user?.id === targetId ||
+    (clerk.client?.signedInSessions.some((session) => session.user?.id === targetId) ?? false)
+}
+
+function hasDeletionEvidence(
+  clerk: DeletionClerk, targetId: string, backendConfirmed: boolean,
+  leftClerkAt: number | undefined, clerkStateCountsFrom: number | undefined,
+): boolean {
+  if (backendConfirmed) return true
+  if (clerkStateCountsFrom === undefined || leftClerkAt === undefined || leftClerkAt < clerkStateCountsFrom) return false
+  return targetLeftClerk(clerk, targetId)
 }
 
 function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void } {
@@ -133,12 +144,14 @@ export async function runDeletionAttempt({
   let phase: 'request' | 'verification' | 'retry' | 'settled' = 'request'
   let anotherAccountWasActive = false
   let backendConfirmed = false
-  let acceptClerkState = false
+  let leftClerkAt: number | undefined
+  let clerkStateCountsFrom: number | undefined
   let outcome: DeletionOutcome = { kind: 'unconfirmed' }
 
   const tookOver = (): boolean =>
     anotherAccountWasActive || (clerk.user != null && clerk.user.id !== target.id)
-  const hasEvidence = (): boolean => hasDeletionEvidence(clerk, target.id, backendConfirmed, acceptClerkState)
+  const hasEvidence = (): boolean =>
+    hasDeletionEvidence(clerk, target.id, backendConfirmed, leftClerkAt, clerkStateCountsFrom)
   const canVerify = (): boolean =>
     phase !== 'settled' && !pageLifetime.aborted && !tookOver() && clerk.user?.id === target.id
   // A second attempt can start while the first request is still in flight.
@@ -210,15 +223,16 @@ export async function runDeletionAttempt({
         if (typeof result.value === 'object' && result.value !== null && 'clerk_error' in result.value) {
           return { kind: 'failed', message: 'Could not verify your identity. Please try again.' }
         }
-        // Clerk can resolve a failed request without updating the account or session list.
-        acceptClerkState = true
+        // Clerk also resolves a request that failed while it judged the browser offline. A successful response removes
+        // the account from Clerk's state just before this point, so the rule ignores a removal well before it, most likely a sign-out.
+        clerkStateCountsFrom = performance.now() - EVIDENCE_WAIT_MS
         observe()
         await waitForEvidence(evidenceOrTakeover)
       }
     }
 
     const confirmedWithinWait = hasEvidence()
-    acceptClerkState = false
+    clerkStateCountsFrom = undefined
     // Keep listening past the deadline only while the recovery message has a page to display it.
     if (!confirmedWithinWait && mountedPage && !tookOver() && canShowFeedback()) {
       const recoveryPage = mountedPage
@@ -247,6 +261,9 @@ export async function runDeletionAttempt({
       if ((user != null && user.id !== target.id) || (clerk.user != null && clerk.user.id !== target.id)) {
         anotherAccountWasActive = true
       }
+      // While signing out, Clerk shows an undefined user; that state alone neither clears nor restarts the departure time.
+      if (targetInClerk(clerk, target.id)) leftClerkAt = undefined
+      else if (targetLeftClerk(clerk, target.id)) leftClerkAt ??= performance.now()
       observe()
     })
     pageLifetime.addEventListener('abort', observe)
