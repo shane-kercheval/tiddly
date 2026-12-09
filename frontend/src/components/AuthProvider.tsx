@@ -20,7 +20,15 @@ function stripOrigin(to: string): string {
 }
 
 function isSameLocation(to: string): boolean {
-  return stripOrigin(to) === window.location.pathname + window.location.search
+  const target = stripOrigin(to)
+  const currentWithoutHash = window.location.pathname + window.location.search
+  const currentWithHash = currentWithoutHash + window.location.hash
+  // Treat a hashless match as same-location too so SessionExpiredDialog and any
+  // hash-stripped Clerk redirect remain no-ops on hashed URLs.
+  return (
+    target === currentWithHash ||
+    (!target.includes('#') && target === currentWithoutHash)
+  )
 }
 
 interface AuthProviderProps {
@@ -70,14 +78,14 @@ const CLERK_APPEARANCE = {
  * useAuthStatus()/useAuthActions() and never the SDK (lint-enforced).
  *
  * Login opens Clerk's prebuilt modal (no hosted-page redirect). Without an
- * explicit returnTo, Clerk's default post-login destination is `/`, where the
- * landing page redirects signed-in users into the app — preserving the
- * pre-Clerk "log in, land in the app" behavior. A returnTo (sanitized here,
- * where it becomes a navigation target) overrides that.
+ * explicit returnTo, Clerk's modal returns the user to the page they signed in
+ * from; on `/`, the landing page then redirects signed-in users into the app.
+ * A returnTo (sanitized here, where it becomes a navigation target) overrides
+ * that.
  *
- * Deliberate logout owns ALL teardown (query-cache clear,
- * session-expiry state) — the session-expiry path must never do any of it
- * (plan M3 step 7: expiry may not destroy page state).
+ * Deliberate logout owns all teardown (query-cache clear, session-expiry
+ * state). The session-expiry path must never do any of it, because expiry
+ * keeps the page and its unsaved edits in place.
  */
 function AuthSeamProviderProd({ children }: AuthProviderProps): ReactNode {
   const { isLoaded, isSignedIn, userId } = useAuth()
@@ -87,19 +95,26 @@ function AuthSeamProviderProd({ children }: AuthProviderProps): ReactNode {
   const actions = useMemo<AuthActions>(
     () => ({
       login: ({ mode = 'login', returnTo } = {}) => {
-        const redirect = returnTo ? { forceRedirectUrl: toSafeReturnTo(returnTo) } : {}
+        const target = returnTo ? toSafeReturnTo(returnTo) : null
         if (mode === 'signup') {
-          void clerk.openSignUp(redirect)
+          void clerk.openSignUp(
+            target
+              ? { forceRedirectUrl: target, signInForceRedirectUrl: target }
+              : {},
+          )
         } else {
-          void clerk.openSignIn(redirect)
+          void clerk.openSignIn(
+            target
+              ? { forceRedirectUrl: target, signUpForceRedirectUrl: target }
+              : {},
+          )
         }
       },
       logout: () => {
         queryClient.clear()
         useSessionExpiryStore.getState().reset()
-        // AFTER reset (which clears it): tells ProtectedRoute the coming
-        // signed-out transition is deliberate, so it navigates instead of
-        // raising the expiry dialog.
+        // Tell ProtectedRoute the coming signed-out transition is deliberate,
+        // so it navigates instead of raising the expiry dialog.
         useSessionExpiryStore.getState().beginDeliberateLogout()
         void clerk.signOut({ redirectUrl: window.location.origin })
       },
@@ -240,11 +255,17 @@ export function AuthProvider({ children }: AuthProviderProps): ReactNode {
       // same-location target is a no-op: the expiry dialog pins its post-
       // re-auth redirect to the current URL precisely so nothing moves, and
       // an actual navigate() there would needlessly trip the unsaved-changes
-      // blocker (caught live in the M3 rehearsal). Note: these functions are
-      // registered inside clerk-js once at initialization — changes here need
-      // a full page reload, not just HMR.
+      // blocker. Note: these functions are registered inside clerk-js once at
+      // initialization, so changes here need a full page reload, not just HMR.
       routerPush={(to: string) => {
-        if (!isSameLocation(to)) navigate(stripOrigin(to))
+        if (isSameLocation(to)) return
+        // Replace the landing page: it redirects every signed-in visitor, so
+        // leaving it in history makes Back return to the same page.
+        if (window.location.pathname === '/') {
+          navigate(stripOrigin(to), { replace: true })
+        } else {
+          navigate(stripOrigin(to))
+        }
       }}
       routerReplace={(to: string) => {
         if (!isSameLocation(to)) navigate(stripOrigin(to), { replace: true })

@@ -1,8 +1,15 @@
+import { useEffect, useRef } from 'react'
 import { useAuthStatus } from '../hooks/useAuthStatus'
 import { useAuthActions } from '../hooks/useAuthActions'
-import { Navigate } from 'react-router-dom'
+import { Navigate, useLocation, useSearchParams } from 'react-router-dom'
 import type { ReactNode } from 'react'
 import { isDevMode } from '../config'
+import { useSessionExpiryStore } from '../stores/sessionExpiryStore'
+import {
+  DEFAULT_RETURN_TO,
+  parseSafeReturnTo,
+  type ReturnToNavigationState,
+} from '../utils/returnTo'
 import { usePageTitle } from '../hooks/usePageTitle'
 import { Footer } from '../components/Footer'
 import { AnimationCarousel } from '../components/AnimationCarousel'
@@ -403,22 +410,57 @@ function LandingContent({
  * signed-in users into the app, and offers signup to everyone else.
  */
 function ProductionLandingPage(): ReactNode {
-  const { isAuthenticated, isLoading } = useAuthStatus()
+  const { isAuthenticated, isLoading, error } = useAuthStatus()
   const { login } = useAuthActions()
+  const deliberateLogout = useSessionExpiryStore((state) => state.deliberateLogout)
+  const location = useLocation()
+  const [searchParams] = useSearchParams()
+  const safeReturnTo = parseSafeReturnTo(searchParams.get('returnTo'))
+  // Only ProtectedRoute's cold-visit redirect sets this flag; cross-origin OAuth
+  // returns arrive with null history state, so Clerk's callback is not clobbered.
+  const autoOpenSignIn = Boolean(
+    (location.state as ReturnToNavigationState | null)?.autoOpenSignIn,
+  )
+  const autoOpenedForRef = useRef<string | null>(null)
   usePageTitle(undefined)
+
+  useEffect(() => {
+    if (
+      isLoading ||
+      isAuthenticated ||
+      error ||
+      deliberateLogout ||
+      !safeReturnTo ||
+      !autoOpenSignIn
+    ) {
+      return
+    }
+    if (autoOpenedForRef.current === safeReturnTo) {
+      return
+    }
+    autoOpenedForRef.current = safeReturnTo
+    login({ mode: 'login', returnTo: safeReturnTo })
+  }, [isLoading, isAuthenticated, error, deliberateLogout, safeReturnTo, autoOpenSignIn, login])
 
   if (isLoading) {
     return <LoadingSpinnerPage />
   }
 
-  // If already authenticated, redirect to app
   if (isAuthenticated) {
-    return <Navigate to="/app/content" replace />
+    return <Navigate to={safeReturnTo ?? DEFAULT_RETURN_TO} replace />
+  }
+
+  // Replace restored deep-link entries after logout so Back cannot carry the
+  // previous user's returnTo or auto-open flag into the next sign-in.
+  if (deliberateLogout && (searchParams.has('returnTo') || autoOpenSignIn)) {
+    return <Navigate to="/" replace />
   }
 
   return (
     <LandingContent
-      onSignup={() => login({ mode: 'signup' })}
+      onSignup={() =>
+        login(safeReturnTo ? { mode: 'signup', returnTo: safeReturnTo } : { mode: 'signup' })
+      }
     />
   )
 }

@@ -4,9 +4,10 @@ export interface LoginOptions {
   /** Which screen the provider opens first. Defaults to 'login'. */
   mode?: 'login' | 'signup'
   /**
-   * Same-origin path to return the user to after login completes. Sanitized
-   * in AuthProvider (toSafeReturnTo) before navigation; omit to land on the
-   * app root.
+   * Post-login destination inside the app (`/app` or `/app/...`). Sanitized in
+   * AuthProvider (`toSafeReturnTo`, falling back to `/app/content`). Omit it
+   * to stay on the current page; on `/`, the landing page then sends a
+   * signed-in user to `/app/content`.
    */
   returnTo?: string
 }

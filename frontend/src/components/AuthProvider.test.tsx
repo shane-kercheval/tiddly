@@ -80,6 +80,12 @@ function SeamProbe(): ReactNode {
       <button onClick={() => login({ mode: 'signup', returnTo: '/app/save-shared/notes/tok' })}>
         signup-with-return
       </button>
+      <button onClick={() => login({ mode: 'login', returnTo: '/app/settings/tokens?x=1#y' })}>
+        login-with-return
+      </button>
+      <button onClick={() => login({ mode: 'login', returnTo: 'https://evil.example.com' })}>
+        login-with-unsafe-return
+      </button>
       <button onClick={() => login()}>default-login</button>
       <button onClick={() => logout()}>seam-logout</button>
     </div>
@@ -200,42 +206,125 @@ describe('AuthProvider', () => {
   it('router bridge treats same-location navigation as a no-op', () => {
     // The expiry dialog pins its post-re-auth redirect to the current URL so
     // nothing moves; an actual navigate() there would trip the
-    // unsaved-changes blocker (caught live in the M3 rehearsal).
-    renderWithProbe()
-    const props = clerkProviderProps.mock.calls.at(-1)?.[0] as {
-      routerPush: (to: string) => void
-      routerReplace: (to: string) => void
+    // unsaved-changes blocker.
+    const originalUrl = window.location.pathname + window.location.search + window.location.hash
+    try {
+      // An in-app page: a push from the landing page is a replace (next test).
+      window.history.replaceState(null, '', '/app/notes/123?tab=all')
+      renderWithProbe()
+      const props = clerkProviderProps.mock.calls.at(-1)?.[0] as {
+        routerPush: (to: string) => void
+        routerReplace: (to: string) => void
+      }
+      const here = window.location.pathname + window.location.search
+
+      props.routerPush(here)
+      props.routerReplace(here)
+      // Clerk sometimes passes absolute URLs — same-location must match those too.
+      props.routerPush(window.location.origin + here)
+      expect(mockNavigate).not.toHaveBeenCalled()
+
+      props.routerPush('/app/content')
+      expect(mockNavigate).toHaveBeenCalledWith('/app/content')
+      // Absolute URLs to a DIFFERENT location navigate path-relative.
+      props.routerPush(window.location.origin + '/app/other')
+      expect(mockNavigate).toHaveBeenCalledWith('/app/other')
+      props.routerReplace('/somewhere')
+      expect(mockNavigate).toHaveBeenCalledWith('/somewhere', { replace: true })
+    } finally {
+      window.history.replaceState(null, '', originalUrl)
     }
-    const here = window.location.pathname + window.location.search
+  })
 
-    props.routerPush(here)
-    props.routerReplace(here)
-    // Clerk sometimes passes absolute URLs — same-location must match those too.
-    props.routerPush(window.location.origin + here)
-    expect(mockNavigate).not.toHaveBeenCalled()
+  it('router bridge replaces the landing page instead of pushing when Clerk navigates away from it', () => {
+    // Clerk navigates to the sign-in redirect before it reports the session,
+    // so the landing page cannot replace itself first; a push here would leave
+    // /?returnTo=... behind the target and make Back return to the same page.
+    const originalUrl = window.location.pathname + window.location.search + window.location.hash
+    try {
+      window.history.replaceState(null, '', '/?returnTo=%2Fapp%2Fsettings%2Ftokens%3Fx%3D1%23y')
+      renderWithProbe()
+      const props = clerkProviderProps.mock.calls.at(-1)?.[0] as {
+        routerPush: (to: string) => void
+      }
 
-    props.routerPush('/app/content')
-    expect(mockNavigate).toHaveBeenCalledWith('/app/content')
-    // Absolute URLs to a DIFFERENT location navigate path-relative.
-    props.routerPush(window.location.origin + '/app/other')
-    expect(mockNavigate).toHaveBeenCalledWith('/app/other')
-    props.routerReplace('/somewhere')
-    expect(mockNavigate).toHaveBeenCalledWith('/somewhere', { replace: true })
+      props.routerPush('/app/settings/tokens?x=1#y')
+      expect(mockNavigate).toHaveBeenCalledWith('/app/settings/tokens?x=1#y', { replace: true })
+
+      mockNavigate.mockClear()
+      props.routerPush(window.location.origin + '/app/settings/tokens?x=1#y')
+      expect(mockNavigate).toHaveBeenCalledWith('/app/settings/tokens?x=1#y', { replace: true })
+      expect(mockNavigate).toHaveBeenCalledTimes(1)
+    } finally {
+      window.history.replaceState(null, '', originalUrl)
+    }
+  })
+
+  it('router bridge handles same-location matching with and without hashes', () => {
+    const originalUrl = window.location.pathname + window.location.search + window.location.hash
+    try {
+      window.history.replaceState(null, '', '/app/settings/tokens?x=1#y')
+      renderWithProbe()
+      const props = clerkProviderProps.mock.calls.at(-1)?.[0] as {
+        routerPush: (to: string) => void
+        routerReplace: (to: string) => void
+      }
+
+      // Exact match including hash (relative and absolute) is a no-op.
+      props.routerPush('/app/settings/tokens?x=1#y')
+      props.routerReplace('/app/settings/tokens?x=1#y')
+      props.routerPush(window.location.origin + '/app/settings/tokens?x=1#y')
+      // Hashless match (e.g. SessionExpiredDialog or a hash-stripped redirect) is also a no-op.
+      props.routerPush('/app/settings/tokens?x=1')
+      expect(mockNavigate).not.toHaveBeenCalled()
+
+      // Different hash navigates.
+      props.routerPush('/app/settings/tokens?x=1#other')
+      expect(mockNavigate).toHaveBeenCalledWith('/app/settings/tokens?x=1#other')
+
+      // Adding a hash to an unhashed current URL navigates.
+      mockNavigate.mockClear()
+      window.history.replaceState(null, '', '/app/settings/tokens?x=1')
+      props.routerPush('/app/settings/tokens?x=1#y')
+      expect(mockNavigate).toHaveBeenCalledWith('/app/settings/tokens?x=1#y')
+    } finally {
+      window.history.replaceState(null, '', originalUrl)
+    }
   })
 
   describe('seam bridge (the only module allowed to touch the SDK)', () => {
-    it('login({ mode: signup, returnTo }) opens the signup modal with a sanitized redirect', async () => {
+    it('login({ mode: signup, returnTo }) passes paired forceRedirectUrl and signInForceRedirectUrl', async () => {
       renderWithProbe()
       await userEvent.click(screen.getByRole('button', { name: 'signup-with-return' }))
       expect(mockOpenSignUp).toHaveBeenCalledWith({
         forceRedirectUrl: '/app/save-shared/notes/tok',
+        signInForceRedirectUrl: '/app/save-shared/notes/tok',
       })
       expect(mockOpenSignIn).not.toHaveBeenCalled()
     })
 
+    it('login({ mode: login, returnTo }) passes paired forceRedirectUrl and signUpForceRedirectUrl', async () => {
+      renderWithProbe()
+      await userEvent.click(screen.getByRole('button', { name: 'login-with-return' }))
+      expect(mockOpenSignIn).toHaveBeenCalledWith({
+        forceRedirectUrl: '/app/settings/tokens?x=1#y',
+        signUpForceRedirectUrl: '/app/settings/tokens?x=1#y',
+      })
+      expect(mockOpenSignUp).not.toHaveBeenCalled()
+    })
+
+    it('login({ mode: login, returnTo }) sanitizes an unsafe target to /app/content for both props', async () => {
+      renderWithProbe()
+      await userEvent.click(screen.getByRole('button', { name: 'login-with-unsafe-return' }))
+      expect(mockOpenSignIn).toHaveBeenCalledWith({
+        forceRedirectUrl: '/app/content',
+        signUpForceRedirectUrl: '/app/content',
+      })
+    })
+
     it('login() opens the sign-in modal with no redirect override', async () => {
-      // No forceRedirectUrl: Clerk's default post-login destination is `/`,
-      // where the landing page redirects signed-in users into the app.
+      // No redirect props: Clerk's modal returns to the page the user signed
+      // in from; on `/`, the landing page then redirects into the app.
       renderWithProbe()
       await userEvent.click(screen.getByRole('button', { name: 'default-login' }))
       expect(mockOpenSignIn).toHaveBeenCalledWith({})
@@ -243,8 +332,8 @@ describe('AuthProvider', () => {
     })
 
     it('logout() owns ALL teardown: query cache and Clerk sign-out', async () => {
-      // The session-expiry path must never do any of this (plan M3 step 7) —
-      // deliberate logout is the only place state is destroyed.
+      // The session-expiry path must never do any of this: deliberate logout
+      // is the only place state is destroyed.
       renderWithProbe()
       await userEvent.click(screen.getByRole('button', { name: 'seam-logout' }))
       expect(queryClient.clear).toHaveBeenCalledTimes(1)

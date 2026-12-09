@@ -2,7 +2,8 @@
  * In-app save route for the public "Save to Tiddly" flow.
  *
  * Reached one way: a logged-out visitor clicks "Sign in to save" on a shared
- * page, and the sign-in returns them here via `appState.returnTo` (SaveACopy's
+ * page, and sign-in returns them here via Clerk's redirect props
+ * (`forceRedirectUrl` and `signUpForceRedirectUrl`, passed from SaveACopy's
  * anonymous branch). They read the public page with no auth, click Save, sign
  * up, land here, and this route fires the clone once and takes them to their
  * new copy.
