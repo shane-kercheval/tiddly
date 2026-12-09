@@ -5,8 +5,9 @@ export interface LoginOptions {
   mode?: 'login' | 'signup'
   /**
    * Post-login destination inside the app (`/app` or `/app/...`). Sanitized in
-   * AuthProvider (`toSafeReturnTo`, falling back to `/app/content`); omit to
-   * use Clerk's default post-login redirect (`/` -> `/app/content`).
+   * AuthProvider (`toSafeReturnTo`, falling back to `/app/content`). Omit it
+   * to stay on the current page; on `/`, the landing page then sends a
+   * signed-in user to `/app/content`.
    */
   returnTo?: string
 }

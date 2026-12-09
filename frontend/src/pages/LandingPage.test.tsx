@@ -175,7 +175,7 @@ describe('LandingPage', () => {
     })
   })
 
-  describe('P10 auto-open sign-in modal', () => {
+  describe('automatic sign-in modal after a protected-route redirect', () => {
     it('does not open sign-in twice when the effect reruns on the same mounted page', () => {
       const entry = withAutoOpen('?returnTo=%2Fapp%2Fdelete-account')
       const makeTree = (): ReactNode => (
