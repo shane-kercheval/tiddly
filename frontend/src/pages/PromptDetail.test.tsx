@@ -5,13 +5,13 @@
  * The unified component is always editable - there's no separate view/edit mode.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, waitFor } from '@testing-library/react'
+import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { MemoryRouter, Route, Routes, Link } from 'react-router-dom'
+import { MemoryRouter, Route, Routes, Link, RouterProvider, createMemoryRouter } from 'react-router-dom'
 import { PromptDetail } from './PromptDetail'
 import { withPageOwner } from '../hooks/useOwnedLocationState'
 import { setPageOwnerForTests } from '../utils/pageSession'
-import type { Prompt } from '../types'
+import type { Prompt, PromptCreate } from '../types'
 
 // Mock toast
 vi.mock('react-hot-toast', () => ({
@@ -570,6 +570,51 @@ describe('PromptDetail page', () => {
   describe('create then stay on page', () => {
     beforeEach(() => {
       setPageOwnerForTests('userA')
+    })
+
+    it('keeps the editor and leaves no draft under either key after the first save of a new prompt', async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true })
+      try {
+        const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+        mockCreateMutateAsync.mockImplementation(async (data: PromptCreate) => ({
+          ...mockPrompt,
+          id: 'new-prompt-id',
+          name: data.name,
+          title: data.title ?? '',
+          description: data.description ?? '',
+          content: data.content ?? '',
+          arguments: data.arguments ?? [],
+          tags: data.tags ?? [],
+        }))
+        const router = createMemoryRouter(
+          [{ path: '/app/prompts/:id', element: <PromptDetail /> }],
+          { initialEntries: ['/app/prompts/new'] },
+        )
+        // The page navigates inside onSave; a real router runs that navigation in the order the app does.
+        mockNavigate.mockImplementation((to: string, options?: object) => router.navigate(to, options))
+        render(<RouterProvider router={router} />)
+
+        await user.type(screen.getByPlaceholderText('prompt-name'), 'typed-prompt')
+        await user.type(screen.getByTestId('content-editor'), ' Typed content')
+        act(() => { vi.advanceTimersByTime(2100) })
+        expect(localStorage.getItem('tiddly:draft:prompt:new')).not.toBeNull()
+        const editor = screen.getByTestId('content-editor')
+        const typedContent = (editor as HTMLTextAreaElement).value
+
+        await user.click(screen.getByRole('button', { name: 'Create' }))
+
+        await waitFor(() => expect(router.state.location.pathname).toBe('/app/prompts/new-prompt-id'))
+        await waitFor(() => expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled())
+        expect(screen.getByTestId('content-editor')).toBe(editor)
+        expect(screen.getByTestId('content-editor')).toHaveValue(typedContent)
+        expect(screen.getByPlaceholderText('prompt-name')).toHaveValue('typed-prompt')
+        expect(localStorage.getItem('tiddly:draft:prompt:new')).toBeNull()
+        expect(localStorage.getItem('tiddly:draft:prompt:new-prompt-id')).toBeNull()
+      } finally {
+        vi.useRealTimers()
+        // clearAllMocks keeps implementations, so later tests would otherwise call this test's router.
+        mockNavigate.mockReset()
+      }
     })
 
     it('should navigate to prompt URL with state after creating', async () => {

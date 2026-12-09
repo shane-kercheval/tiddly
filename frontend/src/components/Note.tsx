@@ -605,8 +605,9 @@ export function Note({
 
       // Update original to match current (form is now clean)
       setOriginal({ ...current, tags: tagsToSubmit })
-      // Immediately after a successful save, while the closure still holds the
-      // pre-save storage key (':new' for creates, before navigation re-keys it).
+      // Removes the draft at the pre-save key this closure holds (':new' for a create).
+      // The hook's own removal of a clean form's draft misses a create whose navigation
+      // renders before the setOriginal above, so this call is not redundant.
       clearDraft()
 
       // Close if requested (Cmd+Shift+S)
