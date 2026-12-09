@@ -6,7 +6,6 @@ import { isDevMode } from '../config'
 import { useAuthActions } from '../hooks/useAuthActions'
 import { usePageTitle } from '../hooks/usePageTitle'
 import {
-  clearDeletionFeedbackForIdentity,
   observeDeletionPage,
   runDeletionAttempt,
   useDeletionAttemptStore,
@@ -118,7 +117,6 @@ function SignedInDeleteAccountPage(): ReactNode {
         confirmationOwner.current = null
         setConfirmation((previous) => previous.text ? { ...previous, text: '' } : previous)
       }
-      clearDeletionFeedbackForIdentity(id)
       if (id !== null) setMissingAccount(false)
     })
     const unsubscribeAttempt = useDeletionAttemptStore.subscribe(({ current }) => {

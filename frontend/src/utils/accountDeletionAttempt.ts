@@ -54,15 +54,8 @@ export function observeDeletionPage(signal: AbortSignal): void {
   }, { once: true })
 }
 
-export function clearDeletionFeedbackForIdentity(userId: string | null): void {
-  const { current } = useDeletionAttemptStore.getState()
-  if (current && current.owner !== holdOwner && current.userId !== userId) {
-    useDeletionAttemptStore.setState({ current: null })
-  }
-}
-
 export function resetDeletionFeedbackSession(): void {
-  // A session boundary invalidates feedback without interrupting an already-sent request.
+  // A session boundary invalidates feedback and ends the recovery wait, but a sent request still runs.
   feedbackSession.abort()
   feedbackSession = new AbortController()
   const { current } = useDeletionAttemptStore.getState()

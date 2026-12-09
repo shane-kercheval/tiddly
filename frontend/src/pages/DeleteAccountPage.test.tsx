@@ -5,6 +5,7 @@ import type { useUser } from '@clerk/clerk-react'
 import type { ComponentProps, ReactNode } from 'react'
 import { createMemoryRouter, MemoryRouter, Route, RouterProvider, Routes, useLocation } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest'
+import { AuthProvider } from '../components/AuthProvider'
 import { ProtectedRoute } from '../components/ProtectedRoute'
 import { queryClient } from '../queryClient'
 import { api, setupAuthInterceptor } from '../services/api'
@@ -20,18 +21,34 @@ type UserResource = NonNullable<ReturnType<typeof useUser>['user']>
 
 let mockDevMode: boolean
 let renderedUser: UserResource | null
+let sessionId: string
 const logout = vi.fn()
 const replaceLocation = vi.fn()
+const getToken = async (): Promise<null> => null
 vi.mock('../utils/replaceLocation', () => ({ replaceLocation: (url: string) => replaceLocation(url) }))
 
 vi.mock('../config', () => ({
   get isDevMode() { return mockDevMode },
-  config: { apiUrl: 'http://localhost:8000' },
+  config: { apiUrl: 'http://localhost:8000', clerk: { publishableKey: '' } },
 }))
-vi.mock('../hooks/useAuthActions', () => ({
+
+vi.mock('@clerk/clerk-react', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@clerk/clerk-react')>()),
+  ClerkProvider: ({ children }: { children: ReactNode }) => children,
+  useAuth: () => ({
+    isLoaded: true,
+    isSignedIn: renderedUser !== null,
+    sessionId: renderedUser ? sessionId : null,
+    userId: renderedUser?.id ?? null,
+    getToken,
+  }),
+}))
+vi.mock('../hooks/useAuthActions', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../hooks/useAuthActions')>()),
   useAuthActions: () => ({ logout }),
 }))
-vi.mock('../hooks/useAuthStatus', () => ({
+vi.mock('../hooks/useAuthStatus', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../hooks/useAuthStatus')>()),
   useAuthStatus: () => ({
     isAuthenticated: renderedUser !== null,
     isLoading: false,
@@ -186,6 +203,7 @@ describe('DeleteAccountPage', () => {
     clerk.user = accountA
     clerk.client = { signedInSessions: [{ user: accountA }] }
     renderedUser = accountA
+    sessionId = 'original-session'
     useSessionExpiryStore.setState(useSessionExpiryStore.getInitialState(), true)
     useDeletionAttemptStore.setState(useDeletionAttemptStore.getInitialState(), true)
     clearQueryCache = vi.spyOn(queryClient, 'clear')
@@ -373,22 +391,22 @@ describe('DeleteAccountPage', () => {
     expectNoTeardown(router.state.location.pathname)
   })
 
-  it('discards a late refusal if the user has left the page and signed out', async () => {
+  it('does not show a late refusal when Clerk has signed out but the form still shows the old account', async () => {
     let refuse!: (error: Error) => void
     vi.mocked(accountA.delete).mockImplementationOnce(() => new Promise((_resolve, reject) => { refuse = reject }))
-    const router = dataRouter()
-    render(<WithClerk><RouterProvider router={router} /></WithClerk>)
+    render(memoryTree())
     confirmWith()
 
-    await act(async () => router.navigate('/'))
     await act(async () => {
-      switchIdentity(null)
+      // Clerk updates the live user before React commits the user context.
+      clerk.user = null
+      for (const listener of identityListeners) listener({ user: null })
       refuse(clerkError('delete_self_disabled', 'Account deletion is disabled.'))
     })
 
-    expect(useSessionExpiryStore.getState().deletionPending).toBe(false)
-    expect(useDeletionAttemptStore.getState().current).toBeNull()
-    expect(replaceLocation).not.toHaveBeenCalled()
+    expect(screen.getByText('alice@example.com')).toBeInTheDocument()
+    expect(screen.getByRole('alert')).toBeEmptyDOMElement()
+    expectNoTeardown()
   })
 
   it.each([true, false])('cleans up when Clerk confirms after leaving the page (returns: %s)', async (returns) => {
@@ -801,6 +819,38 @@ describe('DeleteAccountPage', () => {
     expect(accountA.delete).toHaveBeenCalledOnce()
     expect(clearQueryCache).not.toHaveBeenCalled()
     expect(signOut).not.toHaveBeenCalled()
+  })
+
+  it('keeps the interrupted verification message through signed-out updates until a new sign-in', async () => {
+    const message = 'You were signed out before verification finished. Reload this page to check your account.'
+    const tree = (): ReactNode => (
+      <WithClerk>
+        <MemoryRouter initialEntries={['/app/delete-account']}>
+          <AuthProvider>
+            <DeleteAccountPage />
+          </AuthProvider>
+        </MemoryRouter>
+      </WithClerk>
+    )
+    const { rerender } = render(tree())
+    await triggerVerification(accountA)
+
+    await act(async () => {
+      switchIdentity(null)
+      rerender(tree())
+    })
+    expect(screen.getByRole('status')).toHaveTextContent(message)
+
+    act(() => switchIdentity(null))
+    expect(screen.getByRole('status')).toHaveTextContent(message)
+
+    act(() => {
+      sessionId = 'fresh-session'
+      switchIdentity(accountA)
+      rerender(tree())
+    })
+    expect(screen.getByRole('status')).toBeEmptyDOMElement()
+    expect(confirmationInput()).toBeEnabled()
   })
 
   it("keeps B's expiry and parked work if B took over and signed out before A's deletion settled", async () => {
