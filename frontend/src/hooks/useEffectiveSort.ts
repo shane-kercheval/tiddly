@@ -53,12 +53,13 @@ export function getViewKey(currentView: 'active' | 'archived' | 'deleted', listI
 /**
  * Hook to resolve the effective sort for a bookmark view.
  *
- * @param viewKey - The view identifier ("all", "archived", "trash", "list:123")
+ * @param viewKey - The view identifier ("all", "archived", "trash", "list:123"), or null for a view
+ *   whose sort is not stored: no override is read, and setSort and clearOverride store nothing.
  * @param currentView - The current view type ("active", "archived", "deleted")
  * @param listDefault - Optional list default sort configuration
  */
 export function useEffectiveSort(
-  viewKey: string,
+  viewKey: string | null,
   currentView: 'active' | 'archived' | 'deleted',
   listDefault?: ListSortDefault
 ): UseEffectiveSortResult {
@@ -67,7 +68,7 @@ export function useEffectiveSort(
   const clearSortOverrideAction = useUIPreferencesStore((state) => state.clearSortOverride)
 
   // Get the user override for this view (if any)
-  const userOverride = sortOverrides[viewKey]
+  const userOverride = viewKey === null ? undefined : sortOverrides[viewKey]
 
   // Available sort options depend on the view type
   const availableSortOptions = useMemo(() => getAvailableSortOptions(currentView), [currentView])
@@ -94,7 +95,7 @@ export function useEffectiveSort(
     }
 
     // Priority 3: View default (for built-in views)
-    const viewDefault = getViewDefault(viewKey)
+    const viewDefault = viewKey === null ? GLOBAL_DEFAULT : getViewDefault(viewKey)
     if (viewDefault !== GLOBAL_DEFAULT) {
       return {
         ...viewDefault,
@@ -112,14 +113,14 @@ export function useEffectiveSort(
   // Set a user override
   const setSort = useCallback(
     (newSortBy: SortByOption, newSortOrder: SortOrderOption) => {
-      setSortOverride(viewKey, newSortBy, newSortOrder)
+      if (viewKey !== null) setSortOverride(viewKey, newSortBy, newSortOrder)
     },
     [viewKey, setSortOverride]
   )
 
   // Clear the user override
   const clearOverride = useCallback(() => {
-    clearSortOverrideAction(viewKey)
+    if (viewKey !== null) clearSortOverrideAction(viewKey)
   }, [viewKey, clearSortOverrideAction])
 
   return {

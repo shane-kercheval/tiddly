@@ -187,15 +187,24 @@ export function AllContent(): ReactNode {
     if (currentFilterId === undefined) return ALL_CONTENT_TYPES
     return currentFilter ? resolveFilterContentTypes(currentFilter) : ALL_CONTENT_TYPES
   }, [currentFilterId, currentFilter])
-  const contentTypeFilterKey = currentFilterId !== undefined ? `filter:${currentFilterId}` : currentView
+  // A filter's stored choices are read, written, and reset only when the filter is in this account's
+  // list: a filter ID from another account's URL must neither show nor change them.
+  const hasFilterChoices = currentFilterId === undefined || currentFilter !== undefined
+  const contentTypeFilterKey = !hasFilterChoices ? null
+    : currentFilterId !== undefined ? `filter:${currentFilterId}` : currentView
   const shouldShowContentTypeFilters = currentFilterId === undefined || (filtersHasFetched && availableContentTypes.length > 1)
-  const selectedContentTypes = shouldShowContentTypeFilters
-    ? getSelectedTypes(contentTypeFilterKey, availableContentTypes)
-    : undefined
+  const selectedContentTypes = !shouldShowContentTypeFilters
+    ? undefined
+    : contentTypeFilterKey !== null
+      ? getSelectedTypes(contentTypeFilterKey, availableContentTypes)
+      : availableContentTypes
 
 
   // Per-view sort
-  const viewKey = useMemo(() => getViewKey(currentView, currentFilterId), [currentView, currentFilterId])
+  const viewKey = useMemo(
+    () => hasFilterChoices ? getViewKey(currentView, currentFilterId) : null,
+    [hasFilterChoices, currentView, currentFilterId],
+  )
   const filterDefault = useMemo(
     () => currentFilter
       ? {
@@ -1052,6 +1061,7 @@ export function AllContent(): ReactNode {
   // Content type toggle handler
   const handleContentTypeToggle = useCallback(
     (type: ContentType) => {
+      if (contentTypeFilterKey === null) return
       toggleType(contentTypeFilterKey, type, availableContentTypes)
       updateParams({ offset: 0 })
     },
@@ -1067,7 +1077,7 @@ export function AllContent(): ReactNode {
   }, [selectedContentTypes, availableContentTypes, selectedTags, isSortOverridden, effectiveSearchQuery])
 
   const handleResetFilters = useCallback(() => {
-    clearTypes(contentTypeFilterKey)
+    if (contentTypeFilterKey !== null) clearTypes(contentTypeFilterKey)
     clearTagFilters(tagFilterViewKey)
     clearSortOverride()
     setSearchQuery('')

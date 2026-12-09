@@ -254,6 +254,20 @@ describe('useEffectiveSort', () => {
     })
   })
 
+  describe('with no view key', () => {
+    it('reads no override, and setSort and clearOverride store nothing', () => {
+      useUIPreferencesStore.setState({ sortOverrides: { 'list:5': { sortBy: 'title', sortOrder: 'asc' } } })
+      const { result } = renderHook(() => useEffectiveSort(null, 'active'))
+
+      expect(result.current).toMatchObject({ sortBy: 'last_used_at', sortOrder: 'desc', isOverridden: false })
+
+      act(() => result.current.setSort('created_at', 'asc'))
+      act(() => result.current.clearOverride())
+
+      expect(useUIPreferencesStore.getState().sortOverrides).toEqual({ 'list:5': { sortBy: 'title', sortOrder: 'asc' } })
+    })
+  })
+
   describe('availableSortOptions', () => {
     it('returns base options for active view', () => {
       const { result } = renderHook(() =>
