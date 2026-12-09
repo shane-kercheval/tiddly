@@ -920,9 +920,11 @@ describe('setupAuthInterceptor', () => {
     it.each([
       { deleting: null, label: 'no deletion in progress' },
       { deleting: 'userA', label: "the sender's deletion in progress" },
-    ])('refuses requests and rejects 401s untouched when nothing is registered ($label)', async ({ deleting }) => {
+    ])("refuses requests when nothing is registered, and answers a 401 only by removing the sender's entries when it says account_deleted ($label)", async ({ deleting }) => {
       setPageOwnerForTests('userA')
       useSessionExpiryStore.setState({ deletingUserId: deleting })
+      localStorage.setItem('tiddly:u:userA:draft:note:new', 'draft of userA')
+      localStorage.setItem('tiddly:u:userB:draft:note:new', 'draft of userB')
       const evidence: string[] = []
       const stopEvidence = accountDeletionEvidence.subscribe((userId) => { evidence.push(userId) })
       const adapter = okAdapter()
