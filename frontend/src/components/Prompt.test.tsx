@@ -5,13 +5,14 @@
  * plus Prompt-specific tests for unique functionality.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { screen, waitFor, fireEvent } from '@testing-library/react'
-import { useRef } from 'react'
+import { act, screen, waitFor, fireEvent } from '@testing-library/react'
+import { useLayoutEffect, useRef } from 'react'
 import userEvent from '@testing-library/user-event'
 import axios from 'axios'
 import { renderWithRouter } from '../test-utils'
 import { runAccountDeletedTeardown } from '../utils/accountDeletedTeardown'
 import { replaceLocation } from '../utils/replaceLocation'
+import { closePage, setPageOwnerForTests } from '../utils/pageSession'
 import { Prompt } from './Prompt'
 import { createContentComponentTests } from './__tests__/createContentComponentTests'
 import type { Prompt as PromptType, TagCount } from '../types'
@@ -154,12 +155,83 @@ createContentComponentTests({
   beforeEach(() => {
     vi.clearAllMocks()
     localStorageMock.clear()
+    setPageOwnerForTests('userA')
     vi.useFakeTimers({ shouldAdvanceTime: true })
     editorInstanceCounter = 0
   })
 
   afterEach(() => {
     vi.useRealTimers()
+  })
+
+  it('does not ask before unload on a closed page, and still asks on an open one', async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+    renderWithRouter(
+      <Prompt
+        prompt={mockPrompt}
+        tagSuggestions={mockTagSuggestions}
+        onSave={mockOnSave}
+        onClose={mockOnClose}
+      />
+    )
+    await user.type(screen.getByTestId('content-editor'), 'edited')
+
+    const dispatchUnload = (): boolean => window.dispatchEvent(new Event('beforeunload', { cancelable: true }))
+    expect(dispatchUnload()).toBe(false)
+    act(() => closePage('signed-out'))
+    expect(dispatchUnload()).toBe(true)
+  })
+
+  it("keeps a stored new-prompt draft and the edited prompt's draft when the same editor switches to New Prompt", async () => {
+    const storedNewPromptDraft = JSON.stringify({
+      data: {
+        name: 'stored-new-prompt', title: '', description: '', content: 'Typed earlier', arguments: [], tags: [],
+        relationships: [], archivedAt: '', archivePreset: 'none',
+      },
+      savedAt: Date.now() - 60_000,
+    })
+    localStorage.setItem('tiddly:u:userA:draft:prompt:new', storedNewPromptDraft)
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+    const props = { tagSuggestions: mockTagSuggestions, onSave: mockOnSave, onClose: mockOnClose }
+    const { rerender } = renderWithRouter(<Prompt prompt={mockPrompt} {...props} />)
+    await user.type(screen.getByPlaceholderText('prompt-name'), '-edited')
+    act(() => { vi.advanceTimersByTime(2100) })
+    const promptDraft = localStorage.getItem('tiddly:u:userA:draft:prompt:prompt-1')
+    expect(JSON.parse(promptDraft ?? 'null')?.data.name).toBe('test-prompt-edited')
+
+    rerender(<Prompt prompt={undefined} {...props} />)
+
+    expect(localStorage.getItem('tiddly:u:userA:draft:prompt:new')).toBe(storedNewPromptDraft)
+    expect(localStorage.getItem('tiddly:u:userA:draft:prompt:prompt-1')).toBe(promptDraft)
+    act(() => closePage('signed-out'))
+    expect(localStorage.getItem('tiddly:u:userA:draft:prompt:new')).toBe(storedNewPromptDraft)
+    expect(localStorage.getItem('tiddly:u:userA:draft:prompt:prompt-1')).toBe(promptDraft)
+    await user.click(screen.getByRole('button', { name: 'Restore' }))
+    expect(screen.getByPlaceholderText('prompt-name')).toHaveValue('stored-new-prompt')
+  })
+
+  it("does not store the edited prompt's text as the new-prompt draft when the page closes in the render that switches to New Prompt", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+    const props = { tagSuggestions: mockTagSuggestions, onSave: mockOnSave, onClose: mockOnClose }
+    const { rerender } = renderWithRouter(<Prompt prompt={mockPrompt} {...props} />)
+    await user.type(screen.getByPlaceholderText('prompt-name'), '-edited')
+    const storedAtClose: { newPrompt?: string | null; prompt?: string | null } = {}
+    // A later sibling's layout effect runs after the editor's, before the editor's passive reset of the form.
+    function CloseInSwitchCommit(): null {
+      useLayoutEffect(() => {
+        closePage('signed-out')
+        storedAtClose.newPrompt = localStorage.getItem('tiddly:u:userA:draft:prompt:new')
+        storedAtClose.prompt = localStorage.getItem('tiddly:u:userA:draft:prompt:prompt-1')
+      }, [])
+      return null
+    }
+
+    rerender(<><Prompt prompt={undefined} {...props} /><CloseInSwitchCommit /></>)
+
+    expect(storedAtClose.newPrompt).toBeNull()
+    expect(JSON.parse(storedAtClose.prompt ?? 'null')?.data.name).toBe('test-prompt-edited')
+    expect(localStorage.getItem('tiddly:u:userA:draft:prompt:new')).toBeNull()
+    expect(JSON.parse(localStorage.getItem('tiddly:u:userA:draft:prompt:prompt-1') ?? 'null')?.data.name).toBe('test-prompt-edited')
   })
 
   it.each(['takeover', 'replacement failure'])('bypasses beforeunload only during confirmed deletion (%s)', async (outcome) => {
@@ -783,6 +855,36 @@ createContentComponentTests({
       const secondCall = mockOnSave.mock.calls[1][0]
       expect(secondCall).not.toHaveProperty('expected_updated_at')
       expect(secondCall).toHaveProperty('name', 'my-new-prompt')
+    })
+
+    it('stores no draft when the page closes after Save My Version resolves and before the form renders clean', async () => {
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+      let resolveSave!: () => void
+      const saved = new Promise<void>((resolve) => { resolveSave = resolve })
+      mockOnSave.mockRejectedValueOnce(create409Error()).mockReturnValueOnce(saved)
+
+      renderWithRouter(
+        <Prompt prompt={mockPrompt} tagSuggestions={mockTagSuggestions} onSave={mockOnSave} onClose={mockOnClose} />
+      )
+      await user.clear(screen.getByDisplayValue('test-prompt'))
+      await user.type(screen.getByPlaceholderText('prompt-name'), 'my-new-prompt')
+      await user.click(screen.getByText('Save'))
+      await user.click(await screen.findByRole('button', { name: 'Save My Version' }))
+      await user.click(screen.getByRole('button', { name: 'Confirm Overwrite?' }))
+      await waitFor(() => expect(mockOnSave).toHaveBeenCalledTimes(2))
+
+      // Registered after the editor's await, so it runs after the save handler resumes and before React renders.
+      let storedAtClose: string | null | undefined
+      const closedAfterSave = saved.then(() => {
+        closePage('signed-out')
+        storedAtClose = localStorage.getItem('tiddly:u:userA:draft:prompt:prompt-1')
+      })
+      await act(async () => {
+        resolveSave()
+        await closedAfterSave
+      })
+
+      expect(storedAtClose).toBeNull()
     })
 
     it('should close ConflictDialog without action when Do Nothing is clicked', async () => {

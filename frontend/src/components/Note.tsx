@@ -13,6 +13,7 @@
  * - Read-only mode for deleted items
  */
 import { isLeavingDeletedAccount } from '../stores/sessionExpiryStore'
+import { isPageClosed } from '../utils/pageSession'
 import { useState, useEffect, useCallback, useRef, useMemo } from 'react'
 import type { ReactNode, FormEvent, MouseEvent as ReactMouseEvent } from 'react'
 import axios from 'axios'
@@ -206,6 +207,8 @@ export function Note({
 
   const [original, setOriginal] = useState<NoteState>(getInitialState)
   const [current, setCurrent] = useState<NoteState>(getInitialState)
+  // The note the form shows. Set in the same update as the form, because the `note` prop changes one render earlier.
+  const [formNoteId, setFormNoteId] = useState<string | undefined>(note?.id)
   const [errors, setErrors] = useState<FormErrors>({})
   const [isModalOpen, setIsModalOpen] = useState(false)
   const [conflictState, setConflictState] = useState<ConflictState | null>(null)
@@ -250,6 +253,7 @@ export function Note({
     }
     setOriginal(newState)
     setCurrent(newState)
+    setFormNoteId(nextNote.id)
     setConflictState(null)
     clearNewItemsCache()
     if (resetEditor) {
@@ -305,6 +309,7 @@ export function Note({
     const freshState = getInitialState()
     setOriginal(freshState)
     setCurrent(freshState)
+    setFormNoteId(undefined)
     setErrors({})
     setConflictState(null)
     clearNewItemsCache()
@@ -346,12 +351,13 @@ export function Note({
     [current, original]
   )
 
-  // Draft autosave (plan M3 step 8): protects unsaved work against tab close,
-  // crash, power loss, and expired sessions. Keyed per item; 'new' covers a
-  // not-yet-created one. Cleared automatically when a save lands (isDirty
-  // falls false); a lingering draft surfaces as the restore prompt below.
+  // Draft autosave: protects unsaved work against tab close, crash, power loss,
+  // and expired sessions. Keyed by the note the form shows, so the key and the
+  // form change in the same render; 'new' covers a not-yet-created note.
+  // Cleared automatically when a save lands (isDirty falls false); a lingering
+  // draft surfaces as the restore prompt below.
   const { pendingDraft, restoreDraft, discardDraft, clearDraft } = useDraftAutosave<NoteState>({
-    storageKey: draftKey('note', note?.id ?? 'new'),
+    storageKey: draftKey('note', formNoteId ?? 'new'),
     current,
     isDirty,
     disabled: isReadOnly,
@@ -460,7 +466,7 @@ export function Note({
   // beforeunload handler for navigation warning
   useEffect(() => {
     const handleBeforeUnload = (e: BeforeUnloadEvent): void => {
-      if (isDirty && !isModalOpen && !isLeavingDeletedAccount()) {
+      if (isDirty && !isModalOpen && !isLeavingDeletedAccount() && !isPageClosed()) {
         e.preventDefault()
         e.returnValue = '' // Required for Chrome to show the dialog
       }
@@ -599,8 +605,9 @@ export function Note({
 
       // Update original to match current (form is now clean)
       setOriginal({ ...current, tags: tagsToSubmit })
-      // Immediately after a successful save, while the closure still holds the
-      // pre-save storage key (':new' for creates, before navigation re-keys it).
+      // Removes the draft at the pre-save key this closure holds (':new' for a create).
+      // The hook's own removal of a clean form's draft misses a create whose navigation
+      // renders before the setOriginal above, so this call is not redundant.
       clearDraft()
 
       // Close if requested (Cmd+Shift+S)
@@ -686,12 +693,14 @@ export function Note({
     try {
       await onSave(updates)
       setOriginal({ ...current, tags: tagsToSubmit })
+      // Now, not at the clean render: a page that closes before it would store the saved text as a draft.
+      clearDraft()
       setConflictState(null)
     } catch {
       // Show feedback so user knows save failed
       toast.error('Failed to save - please try again')
     }
-  }, [buildUpdates, current, onSave])
+  }, [buildUpdates, current, onSave, clearDraft])
 
   const handleConflictDoNothing = useCallback((): void => {
     setConflictState(null)

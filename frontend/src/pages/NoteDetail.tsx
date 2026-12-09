@@ -6,7 +6,7 @@
  */
 import { useState, useEffect, useCallback } from 'react'
 import type { ReactNode } from 'react'
-import { useParams, useLocation, useNavigate } from 'react-router-dom'
+import { useParams, useNavigate } from 'react-router-dom'
 import { useQueryClient } from '@tanstack/react-query'
 import axios from 'axios'
 import toast from 'react-hot-toast'
@@ -17,6 +17,7 @@ import { HistorySidebar } from '../components/HistorySidebar'
 import { ContentAreaSpinner, ErrorState } from '../components/ui'
 import { useNotes } from '../hooks/useNotes'
 import { useReturnNavigation } from '../hooks/useReturnNavigation'
+import { useOwnedLocationState, withPageOwner } from '../hooks/useOwnedLocationState'
 import { useLinkedNavigation } from '../hooks/useLinkedNavigation'
 import {
   useCreateNote,
@@ -52,7 +53,6 @@ function getNoteViewState(note: NoteType): NoteViewState {
  */
 export function NoteDetail(): ReactNode {
   const { id } = useParams<{ id: string }>()
-  const location = useLocation()
   const navigate = useNavigate()
 
   // Determine if this is create mode
@@ -70,14 +70,14 @@ export function NoteDetail(): ReactNode {
   const setActivePanel = useRightSidebarStore((state) => state.setActivePanel)
 
   // Get navigation state
-  const locationState = location.state as {
+  const locationState = useOwnedLocationState<{
     initialTags?: string[]
     note?: NoteType
     fromCreate?: boolean
     initialRelationships?: RelationshipInputPayload[]
     initialLinkedItems?: LinkedItem[]
     returnTo?: string
-  } | undefined
+  }>()
   // Pre-populate tags from the 'active' view (most common originating context)
   const selectedTags = useTagFilterStore((state) => state.getSelectedTags('active'))
   const initialTags = locationState?.initialTags ?? (selectedTags.length > 0 ? selectedTags : undefined)
@@ -161,7 +161,7 @@ export function NoteDetail(): ReactNode {
           // Preserve returnTo so Close still navigates back to the source entity (e.g. quick-create flow)
           navigate(`/app/notes/${createdNote.id}`, {
             replace: true,
-            state: { note: createdNote, fromCreate: true, returnTo: locationState?.returnTo },
+            state: withPageOwner({ note: createdNote, fromCreate: true, returnTo: locationState?.returnTo }),
           })
         } catch (err) {
           const message = err instanceof Error ? err.message : 'Failed to create note'

@@ -2,13 +2,16 @@
  * Tests for SettingsAI settings page.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, waitFor } from '@testing-library/react'
+import { cleanup, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router-dom'
 import { SettingsAI } from './SettingsAI'
-import { useAIStore } from '../../stores/aiStore'
+import { defaultConfigs, useAIStore } from '../../stores/aiStore'
 import { createTestQueryClient } from '../../queryClient'
+import { storedAIConfig } from '../../test/aiConfigStorage'
+import { preparePageOwner } from '../../utils/preparePageOwner'
+import { resetPageForTests } from '../../utils/pageSession'
 import type { AIModelsResponse, AIValidateKeyResponse, AIHealthResponse } from '../../types'
 
 const mockFetchAIModels = vi.fn()
@@ -218,6 +221,16 @@ describe('SettingsAI', () => {
       expect(screen.getByText(/stored only in this browser's local storage/)).toBeInTheDocument()
     })
 
+    it('says the key stays in this browser after sign-out and only this account can use it here', async () => {
+      const user = renderPage()
+      await expandSuggestions(user)
+      expect(screen.getByText(/stored only in this browser's local storage/)).toHaveTextContent(
+        "Your API key is stored only in this browser's local storage. "
+        + 'It stays in this browser after you sign out, and only your account can use it here. '
+        + 'Remove it before you leave a shared computer.',
+      )
+    })
+
     it('collapses on second click', async () => {
       const user = renderPage()
       await expandSuggestions(user)
@@ -282,6 +295,70 @@ describe('SettingsAI', () => {
       const config = useAIStore.getState().useCaseConfigs.suggestions
       expect(config.apiKey).toBeNull()
       expect(config.model).toBeNull()
+    })
+  })
+
+  describe('a configuration loaded from storage', () => {
+    beforeEach(() => {
+      localStorage.clear()
+    })
+
+    it('renders every use case after loading a stored map that has only a suggestions row', async () => {
+      localStorage.setItem('ai-config', storedAIConfig({ suggestions: { apiKey: 'fake-key-1', model: null } }))
+      preparePageOwner('userA', true)
+
+      const user = renderPage()
+
+      await waitFor(() => {
+        expect(screen.getByRole('button', { name: /Chat configuration/ })).toBeInTheDocument()
+      })
+      await expandSuggestions(user)
+      expect(screen.getByLabelText(/API Key/)).toHaveValue('fake-key-1')
+    })
+
+    it("renders every use case after loading the account's own stored map that has only a suggestions row", async () => {
+      localStorage.setItem('tiddly:unowned-storage-claimed', 'userA')
+      localStorage.setItem('tiddly:u:userA:ai-config', storedAIConfig({ suggestions: { apiKey: 'fake-key-1', model: null } }))
+      preparePageOwner('userA', true)
+
+      const user = renderPage()
+
+      await waitFor(() => {
+        expect(screen.getByRole('button', { name: /Chat configuration/ })).toBeInTheDocument()
+      })
+      await expandSuggestions(user)
+      expect(screen.getByLabelText(/API Key/)).toHaveValue('fake-key-1')
+    })
+  })
+
+  describe('the stored key across accounts', () => {
+    /** A new document for the account: no owner and the store's defaults, as a fresh load has. */
+    function loadPageAs(userId: string): void {
+      resetPageForTests()
+      useAIStore.setState({ useCaseConfigs: defaultConfigs() })
+      preparePageOwner(userId, true)
+    }
+
+    beforeEach(() => {
+      localStorage.clear()
+    })
+
+    it("uses, sends, and shows no key of A's on B's page, and has A's key again on A's next page", async () => {
+      const { aiRequestConfig } = await vi.importActual<typeof import('../../services/aiApi')>('../../services/aiApi')
+      loadPageAs('userA')
+      useAIStore.getState().setApiKey('suggestions', 'fake-key-of-A')
+
+      loadPageAs('userB')
+      expect(useAIStore.getState().useCaseConfigs.suggestions.apiKey).toBeNull()
+      expect(aiRequestConfig('suggestions').headers).toEqual({})
+      await expandSuggestions(renderPage())
+      expect(screen.getByLabelText(/API Key/)).toHaveValue('')
+      cleanup()
+
+      loadPageAs('userA')
+      expect(aiRequestConfig('suggestions').headers).toEqual({ 'X-LLM-Api-Key': 'fake-key-of-A' })
+      await expandSuggestions(renderPage())
+      expect(screen.getByLabelText(/API Key/)).toHaveValue('fake-key-of-A')
     })
   })
 

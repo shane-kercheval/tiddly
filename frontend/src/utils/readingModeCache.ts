@@ -20,10 +20,10 @@
  *   a visible behavior change ("this note used to open rendered") with an
  *   invisible cause. ~50 bytes/entry makes the cap generosity, not necessity.
  *
- * Like the draft keys (see drafts.ts), entries are not namespaced by user;
- * account deletion clears the whole cache via clearReadingModeCache(), invoked
- * as a discrete teardown step in AuthProvider (NOT via clearAllDrafts, which is
- * prefix-scoped to draft keys).
+ * Shared between the accounts that use this browser, unlike drafts and AI
+ * keys (see accountStorage.ts): an item ID of one account matches nothing of
+ * another's. Account deletion removes the whole entry via clearReadingModeCache(),
+ * a step of the deletion teardown, and the per-account removal leaves it alone.
  */
 
 const STORAGE_KEY = 'tiddly:reading-mode'
@@ -102,6 +102,6 @@ export function clearReadingModeCache(): void {
   try {
     localStorage.removeItem(STORAGE_KEY)
   } catch {
-    // Best-effort, mirroring clearAllDrafts — must never throw out of teardown.
+    // Best-effort: must never throw out of the deletion teardown.
   }
 }

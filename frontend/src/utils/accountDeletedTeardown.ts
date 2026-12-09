@@ -1,9 +1,10 @@
 import { queryClient } from '../queryClient'
 import { useAIStore } from '../stores/aiStore'
 import { useSessionExpiryStore } from '../stores/sessionExpiryStore'
-import { clearAllDrafts } from './drafts'
+import { removeAccountEntries } from './accountStorage'
 import { clearReadingModeCache } from './readingModeCache'
 import { ACCOUNT_DELETED_PATH } from './accountDeletionSignals'
+import { getPageOwnerId, isPageClosed } from './pageSession'
 import { replaceLocation } from './replaceLocation'
 
 export interface AccountDeletionClerk {
@@ -35,8 +36,9 @@ export function runAccountDeletedTeardown({
   const isOtherAccount = (user: { id: string } | null | undefined): boolean =>
     user != null && user.id !== targetUserId
   let abandoned = false
+  // A closed page already has its destination, and /account-deleted would tell whoever lands there that their account was deleted.
   const canTearDown = (): boolean =>
-    !abandoned && !anotherAccountTookOver?.() && !isOtherAccount(clerk.user)
+    !abandoned && !isPageClosed() && !anotherAccountTookOver?.() && !isOtherAccount(clerk.user)
   if (!canTearDown()) return
 
   const expiry = useSessionExpiryStore.getState()
@@ -67,9 +69,13 @@ export function runAccountDeletedTeardown({
   window.addEventListener('pagehide', abandon, { once: true })
 
   safe('clear-queries', () => queryClient.clear())
-  // Keys and drafts are browser-wide, even when several accounts have used this browser.
-  safe('clear-byok-keys', () => useAIStore.getState().clearAllKeys())
-  safe('clear-drafts', clearAllDrafts)
+  if (targetUserId !== null) {
+    // The store holds the page owner's configuration and its reset writes under the owner's key, so it runs only for the
+    // owner's deletion, and before the removal, which it would otherwise undo.
+    if (getPageOwnerId() === targetUserId) safe('clear-byok-keys', () => useAIStore.getState().clearAllKeys())
+    safe('remove-account-entries', () => removeAccountEntries(targetUserId))
+  }
+  // Shared between accounts, and removed whole on every deletion.
   safe('clear-reading-mode-cache', clearReadingModeCache)
   safe('reset-session-expiry', expiry.reset)
 

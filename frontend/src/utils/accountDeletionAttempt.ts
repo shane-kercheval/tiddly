@@ -2,6 +2,7 @@ import { isClerkAPIResponseError, isReverificationCancelledError } from '@clerk/
 import { create } from 'zustand'
 import { useSessionExpiryStore } from '../stores/sessionExpiryStore'
 import { runAccountDeletedTeardown, type AccountDeletionClerk } from './accountDeletedTeardown'
+import { removeAccountEntries } from './accountStorage'
 import { accountDeletionEvidence } from './accountDeletionSignals'
 
 interface DeletionTarget {
@@ -242,6 +243,8 @@ export async function runDeletionAttempt({
     const deleted = confirmedWithinWait || hasEvidence()
     if (!deleted) return { kind: 'unconfirmed' }
 
+    // Also after another account took over: this removes only the target's entries.
+    removeAccountEntries(target.id)
     if (!tookOver()) {
       runAccountDeletedTeardown({ targetUserId: target.id, clerk, anotherAccountTookOver: tookOver })
     }

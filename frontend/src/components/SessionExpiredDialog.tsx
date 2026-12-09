@@ -31,6 +31,7 @@ import toast from 'react-hot-toast'
 import { SignIn, useAuth, useSession } from '@clerk/clerk-react'
 import { isDevMode } from '../config'
 import { useSessionExpiryStore } from '../stores/sessionExpiryStore'
+import { usePageOwner } from '../utils/pageSession'
 
 /** How far ahead of expiry the warning toast fires. */
 const WARN_BEFORE_MS = 10 * 60 * 1000
@@ -59,6 +60,7 @@ function SessionExpiryGuardInner(): ReactNode {
   const expired = useSessionExpiryStore((state) => state.expired)
   const resumeAll = useSessionExpiryStore((state) => state.resumeAll)
   const { isSignedIn } = useAuth()
+  const { email: ownerEmail } = usePageOwner()
   const prevSignedInRef = useRef(isSignedIn)
 
   useSessionExpiryWarning()
@@ -108,8 +110,9 @@ function SessionExpiryGuardInner(): ReactNode {
       <div className="flex max-h-full flex-col items-center overflow-y-auto">
         <h2 className="text-lg font-semibold text-white">Your session expired</h2>
         <p className="mt-1 mb-4 max-w-md text-center text-sm text-gray-200">
-          Sign back in to continue — your work is saved as a draft and any pending
-          save will finish automatically.
+          {ownerEmail ? <>Sign back in as <strong>{ownerEmail}</strong></> : 'Sign back in with the same account'}
+          {' to continue. Your work is saved as a draft, and any pending save will finish automatically. '}
+          If you sign in with a different account, this page closes and the pending save is not sent.
         </p>
         <SignIn
           routing="virtual"

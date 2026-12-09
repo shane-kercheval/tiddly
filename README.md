@@ -95,6 +95,7 @@ See `.env.example` for all options. Key settings:
 
 - `VITE_DEV_MODE=true` - Bypasses auth (local dev)
 - `VITE_CLERK_PUBLISHABLE_KEY` - Clerk publishable key for the frontend (empty = dev mode); `CLERK_FRONTEND_API`/`CLERK_AUTHORIZED_PARTIES` for the backend (see `.env.example`)
+  - Drafts and AI keys stored in a browser before they were kept per account carry over to dev mode only when `VITE_DEV_MODE=true` is set.
 - `CLERK_*` - Clerk config for the dual-accept migration window (required when `VITE_DEV_MODE=false`)
 
 ## Commands

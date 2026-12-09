@@ -14,6 +14,7 @@
  * - Read-only mode for deleted items
  */
 import { isLeavingDeletedAccount } from '../stores/sessionExpiryStore'
+import { isPageClosed } from '../utils/pageSession'
 import { useState, useEffect, useCallback, useRef, useMemo } from 'react'
 import type { ReactNode, FormEvent, MouseEvent as ReactMouseEvent } from 'react'
 import axios from 'axios'
@@ -255,6 +256,8 @@ export function Prompt({
 
   const [original, setOriginal] = useState<PromptState>(getInitialState)
   const [current, setCurrent] = useState<PromptState>(getInitialState)
+  // The prompt the form shows. Set in the same update as the form, because the `prompt` prop changes one render earlier.
+  const [formPromptId, setFormPromptId] = useState<string | undefined>(prompt?.id)
   const [errors, setErrors] = useState<FormErrors>({})
   const [isModalOpen, setIsModalOpen] = useState(false)
   const [isPreviewModalOpen, setIsPreviewModalOpen] = useState(false)
@@ -301,6 +304,7 @@ export function Prompt({
     }
     setOriginal(newState)
     setCurrent(newState)
+    setFormPromptId(nextPrompt.id)
     setConflictState(null)
     clearNewItemsCache()
     if (resetEditor) {
@@ -356,6 +360,7 @@ export function Prompt({
     const freshState = getInitialState()
     setOriginal(freshState)
     setCurrent(freshState)
+    setFormPromptId(undefined)
     setErrors({})
     setConflictState(null)
     clearNewItemsCache()
@@ -403,12 +408,13 @@ export function Prompt({
     [current, original]
   )
 
-  // Draft autosave (plan M3 step 8): protects unsaved work against tab close,
-  // crash, power loss, and expired sessions. Keyed per item; 'new' covers a
-  // not-yet-created one. Cleared automatically when a save lands (isDirty
-  // falls false); a lingering draft surfaces as the restore prompt below.
+  // Draft autosave: protects unsaved work against tab close, crash, power loss,
+  // and expired sessions. Keyed by the prompt the form shows, so the key and the
+  // form change in the same render; 'new' covers a not-yet-created prompt.
+  // Cleared automatically when a save lands (isDirty falls false); a lingering
+  // draft surfaces as the restore prompt below.
   const { pendingDraft, restoreDraft, discardDraft, clearDraft } = useDraftAutosave<PromptState>({
-    storageKey: draftKey('prompt', prompt?.id ?? 'new'),
+    storageKey: draftKey('prompt', formPromptId ?? 'new'),
     current,
     isDirty,
     disabled: isReadOnly,
@@ -539,7 +545,7 @@ export function Prompt({
   // beforeunload handler for navigation warning
   useEffect(() => {
     const handleBeforeUnload = (e: BeforeUnloadEvent): void => {
-      if (isDirty && !isModalOpen && !isPreviewModalOpen && !isLeavingDeletedAccount()) {
+      if (isDirty && !isModalOpen && !isPreviewModalOpen && !isLeavingDeletedAccount() && !isPageClosed()) {
         e.preventDefault()
         e.returnValue = '' // Required for Chrome to show the dialog
       }
@@ -760,8 +766,9 @@ export function Prompt({
         archivedAt: current.archivedAt,
         archivePreset: current.archivePreset,
       })
-      // Immediately after a successful save, while the closure still holds the
-      // pre-save storage key (':new' for creates, before navigation re-keys it).
+      // Removes the draft at the pre-save key this closure holds (':new' for a create).
+      // The hook's own removal of a clean form's draft misses a create whose navigation
+      // renders before the setOriginal above, so this call is not redundant.
       clearDraft()
 
       // Close if requested (Cmd+Shift+S)
@@ -881,6 +888,8 @@ export function Prompt({
         archivedAt: current.archivedAt,
         archivePreset: current.archivePreset,
       })
+      // Now, not at the clean render: a page that closes before it would store the saved text as a draft.
+      clearDraft()
       setConflictState(null)
     } catch (err) {
       // Handle field-specific errors (e.g., NAME_CONFLICT)
@@ -891,7 +900,7 @@ export function Prompt({
       }
       toast.error('Failed to save - please try again')
     }
-  }, [buildUpdates, current, onSave])
+  }, [buildUpdates, current, onSave, clearDraft])
 
   const handleConflictDoNothing = useCallback((): void => {
     setConflictState(null)

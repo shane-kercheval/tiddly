@@ -171,6 +171,20 @@ describe('SearchFilterBar', () => {
       expect(screen.getByRole('option', { name: 'Title ↑' })).toBeInTheDocument()
       expect(screen.queryByRole('option', { name: 'Date Added ↓' })).not.toBeInTheDocument()
     })
+
+    it('is enabled when sortDisabled is not set', () => {
+      render(<SearchFilterBar {...defaultProps} />)
+
+      expect(screen.getByRole('combobox')).toBeEnabled()
+    })
+
+    it('disables only the sort dropdown when sortDisabled is set', () => {
+      render(<SearchFilterBar {...defaultProps} sortDisabled />)
+
+      expect(screen.getByRole('combobox')).toBeDisabled()
+      expect(screen.getByPlaceholderText('Search...')).toBeEnabled()
+      expect(screen.getByPlaceholderText('Filter by tag...')).toBeEnabled()
+    })
   })
 
   describe('tag filter', () => {

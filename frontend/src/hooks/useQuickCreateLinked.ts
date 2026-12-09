@@ -9,6 +9,7 @@
 import { useCallback } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import type { ContentType } from '../types'
+import { withPageOwner } from './useOwnedLocationState'
 
 interface UseQuickCreateLinkedParams {
   contentType: ContentType
@@ -44,7 +45,7 @@ export function useQuickCreateLinked({
     const returnTo = location.pathname + location.search
 
     navigate(ROUTE_MAP[targetType], {
-      state: {
+      state: withPageOwner({
         returnTo,
         initialRelationships: [{
           target_type: contentType,
@@ -62,7 +63,7 @@ export function useQuickCreateLinked({
           archived: false,
           description: null,
         }],
-      },
+      }),
     })
   }, [contentId, contentType, contentTitle, contentUrl, contentPromptName, navigate, location.pathname, location.search])
 

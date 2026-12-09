@@ -419,6 +419,7 @@ function ProductionLandingPage(): ReactNode {
   // Only ProtectedRoute's cold-visit redirect sets this flag; cross-origin OAuth
   // returns arrive with null history state, so Clerk's callback is not clobbered.
   const autoOpenSignIn = Boolean(
+    // eslint-disable-next-line no-restricted-syntax -- a boolean ProtectedRoute writes while nobody is signed in
     (location.state as ReturnToNavigationState | null)?.autoOpenSignIn,
   )
   const autoOpenedForRef = useRef<string | null>(null)

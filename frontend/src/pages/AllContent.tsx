@@ -15,6 +15,7 @@ import { useContentQuery } from '../hooks/useContentQuery'
 import { useContentView } from '../hooks/useContentView'
 import { useContentUrlParams } from '../hooks/useContentUrlParams'
 import { useReturnNavigation } from '../hooks/useReturnNavigation'
+import { useOwnedLocationState } from '../hooks/useOwnedLocationState'
 import { useBookmarks } from '../hooks/useBookmarks'
 import {
   useDeleteBookmark,
@@ -186,15 +187,25 @@ export function AllContent(): ReactNode {
     if (currentFilterId === undefined) return ALL_CONTENT_TYPES
     return currentFilter ? resolveFilterContentTypes(currentFilter) : ALL_CONTENT_TYPES
   }, [currentFilterId, currentFilter])
-  const contentTypeFilterKey = currentFilterId !== undefined ? `filter:${currentFilterId}` : currentView
+  // A filter's stored choices are read, written, and reset only when the filter is in this account's
+  // list, and their controls are disabled otherwise: a filter ID from another account's URL must
+  // neither show nor change them.
+  const hasFilterChoices = currentFilterId === undefined || currentFilter !== undefined
+  const contentTypeFilterKey = !hasFilterChoices ? null
+    : currentFilterId !== undefined ? `filter:${currentFilterId}` : currentView
   const shouldShowContentTypeFilters = currentFilterId === undefined || (filtersHasFetched && availableContentTypes.length > 1)
-  const selectedContentTypes = shouldShowContentTypeFilters
-    ? getSelectedTypes(contentTypeFilterKey, availableContentTypes)
-    : undefined
+  const selectedContentTypes = !shouldShowContentTypeFilters
+    ? undefined
+    : contentTypeFilterKey !== null
+      ? getSelectedTypes(contentTypeFilterKey, availableContentTypes)
+      : availableContentTypes
 
 
   // Per-view sort
-  const viewKey = useMemo(() => getViewKey(currentView, currentFilterId), [currentView, currentFilterId])
+  const viewKey = useMemo(
+    () => hasFilterChoices ? getViewKey(currentView, currentFilterId) : null,
+    [hasFilterChoices, currentView, currentFilterId],
+  )
   const filterDefault = useMemo(
     () => currentFilter
       ? {
@@ -234,11 +245,7 @@ export function AllContent(): ReactNode {
   usePasteUrlHandler((url) => {
     if (currentView === 'active') {
       navigate('/app/bookmarks/new', {
-        state: {
-          ...createReturnState(),
-          initialUrl: url,
-          initialTags: initialTagsFromFilter,
-        },
+        state: createReturnState({ initialUrl: url, initialTags: initialTagsFromFilter }),
       })
     }
   })
@@ -402,7 +409,7 @@ export function AllContent(): ReactNode {
 
   // Bookmark action handlers
   const handleEditClick = (bookmark: BookmarkListItem): void => {
-    navigate(`/app/bookmarks/${bookmark.id}`, { state: { ...createReturnState(), selectedContentIndex: selectedIndexRef.current } })
+    navigate(`/app/bookmarks/${bookmark.id}`, { state: createReturnState({ selectedContentIndex: selectedIndexRef.current }) })
   }
 
   const handleDeleteBookmark = async (bookmark: BookmarkListItem): Promise<void> => {
@@ -474,7 +481,7 @@ export function AllContent(): ReactNode {
 
   // Note action handlers
   const handleViewNote = (note: NoteListItem): void => {
-    navigate(`/app/notes/${note.id}`, { state: { ...createReturnState(), selectedContentIndex: selectedIndexRef.current } })
+    navigate(`/app/notes/${note.id}`, { state: createReturnState({ selectedContentIndex: selectedIndexRef.current }) })
   }
 
   const handleDeleteNote = async (note: NoteListItem): Promise<void> => {
@@ -546,7 +553,7 @@ export function AllContent(): ReactNode {
 
   // Prompt action handlers
   const handleViewPrompt = (prompt: PromptListItem): void => {
-    navigate(`/app/prompts/${prompt.id}`, { state: { ...createReturnState(), selectedContentIndex: selectedIndexRef.current } })
+    navigate(`/app/prompts/${prompt.id}`, { state: createReturnState({ selectedContentIndex: selectedIndexRef.current }) })
   }
 
   const handleDeletePrompt = async (prompt: PromptListItem): Promise<void> => {
@@ -670,15 +677,15 @@ export function AllContent(): ReactNode {
 
   // Quick-add handlers
   const handleQuickAddBookmark = useCallback((): void => {
-    navigate('/app/bookmarks/new', { state: { ...createReturnState(), initialTags: initialTagsFromFilter } })
+    navigate('/app/bookmarks/new', { state: createReturnState({ initialTags: initialTagsFromFilter }) })
   }, [navigate, createReturnState, initialTagsFromFilter])
 
   const handleQuickAddNote = useCallback((): void => {
-    navigate('/app/notes/new', { state: { ...createReturnState(), initialTags: initialTagsFromFilter } })
+    navigate('/app/notes/new', { state: createReturnState({ initialTags: initialTagsFromFilter }) })
   }, [navigate, createReturnState, initialTagsFromFilter])
 
   const handleQuickAddPrompt = useCallback((): void => {
-    navigate('/app/prompts/new', { state: { ...createReturnState(), initialTags: initialTagsFromFilter } })
+    navigate('/app/prompts/new', { state: createReturnState({ initialTags: initialTagsFromFilter }) })
   }, [navigate, createReturnState, initialTagsFromFilter])
 
   const contentTypeActions = useMemo<Record<ContentType, {
@@ -705,7 +712,7 @@ export function AllContent(): ReactNode {
 
   // Keyboard navigation for content list
   // Restore selection from return navigation (e.g. after viewing a note and pressing back)
-  const restoredIndex = (location.state as { selectedContentIndex?: number } | null)?.selectedContentIndex
+  const restoredIndex = useOwnedLocationState<{ selectedContentIndex?: number }>()?.selectedContentIndex
   const initialContentIndex = restoredIndex ?? -1
   // Ref tracks current selection so navigation handlers (defined earlier) can include it in state
   const selectedIndexRef = useRef(initialContentIndex)
@@ -1055,6 +1062,7 @@ export function AllContent(): ReactNode {
   // Content type toggle handler
   const handleContentTypeToggle = useCallback(
     (type: ContentType) => {
+      if (contentTypeFilterKey === null) return
       toggleType(contentTypeFilterKey, type, availableContentTypes)
       updateParams({ offset: 0 })
     },
@@ -1070,7 +1078,7 @@ export function AllContent(): ReactNode {
   }, [selectedContentTypes, availableContentTypes, selectedTags, isSortOverridden, effectiveSearchQuery])
 
   const handleResetFilters = useCallback(() => {
-    clearTypes(contentTypeFilterKey)
+    if (contentTypeFilterKey !== null) clearTypes(contentTypeFilterKey)
     clearTagFilters(tagFilterViewKey)
     clearSortOverride()
     setSearchQuery('')
@@ -1097,6 +1105,7 @@ export function AllContent(): ReactNode {
           sortValue={`${sortBy}-${sortOrder}`}
           onSortChange={handleSortChange}
           availableSortOptions={availableSortOptions}
+          sortDisabled={!hasFilterChoices}
           leftSlot={
             showQuickAdd ? (
               <QuickAddMenu
@@ -1117,6 +1126,7 @@ export function AllContent(): ReactNode {
             selectedTypes={selectedContentTypes}
             availableTypes={availableContentTypes}
             onChange={handleContentTypeToggle}
+            disabled={!hasFilterChoices}
           />
         )}
         <SelectedTagsDisplay

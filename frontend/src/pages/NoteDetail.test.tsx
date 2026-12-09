@@ -5,11 +5,13 @@
  * The unified component is always editable - there's no separate view/edit mode.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, waitFor } from '@testing-library/react'
+import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { MemoryRouter, Route, Routes, Link } from 'react-router-dom'
+import { MemoryRouter, Route, Routes, Link, RouterProvider, createMemoryRouter } from 'react-router-dom'
 import { NoteDetail } from './NoteDetail'
-import type { Note } from '../types'
+import { withPageOwner } from '../hooks/useOwnedLocationState'
+import { setPageOwnerForTests } from '../utils/pageSession'
+import type { Note, NoteCreate } from '../types'
 
 // Mock toast
 vi.mock('react-hot-toast', () => ({
@@ -445,6 +447,52 @@ describe('NoteDetail page', () => {
   })
 
   describe('create then stay on page', () => {
+    beforeEach(() => {
+      setPageOwnerForTests('userA')
+    })
+
+    it('keeps the editor and leaves no draft under either key after the first save of a new note', async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true })
+      try {
+        const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+        mockCreateMutateAsync.mockImplementation(async (data: NoteCreate) => ({
+          ...mockNote,
+          id: 'new-note-id',
+          title: data.title,
+          description: data.description ?? '',
+          content: data.content ?? '',
+          tags: data.tags ?? [],
+        }))
+        const router = createMemoryRouter(
+          [{ path: '/app/notes/:id', element: <NoteDetail /> }],
+          { initialEntries: ['/app/notes/new'] },
+        )
+        // The page navigates inside onSave; a real router runs that navigation in the order the app does.
+        mockNavigate.mockImplementation((to: string, options?: object) => router.navigate(to, options))
+        render(<RouterProvider router={router} />)
+
+        await user.type(screen.getByPlaceholderText('Note title'), 'Typed title')
+        await user.type(screen.getByTestId('content-editor'), 'Typed content')
+        act(() => { vi.advanceTimersByTime(2100) })
+        expect(localStorage.getItem('tiddly:u:userA:draft:note:new')).not.toBeNull()
+        const editor = screen.getByTestId('content-editor')
+
+        await user.click(screen.getByRole('button', { name: 'Create' }))
+
+        await waitFor(() => expect(router.state.location.pathname).toBe('/app/notes/new-note-id'))
+        await waitFor(() => expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled())
+        expect(screen.getByTestId('content-editor')).toBe(editor)
+        expect(screen.getByTestId('content-editor')).toHaveValue('Typed content')
+        expect(screen.getByPlaceholderText('Note title')).toHaveValue('Typed title')
+        expect(localStorage.getItem('tiddly:u:userA:draft:note:new')).toBeNull()
+        expect(localStorage.getItem('tiddly:u:userA:draft:note:new-note-id')).toBeNull()
+      } finally {
+        vi.useRealTimers()
+        // clearAllMocks keeps implementations, so later tests would otherwise call this test's router.
+        mockNavigate.mockReset()
+      }
+    })
+
     it('should navigate to note URL with state after creating', async () => {
       const user = userEvent.setup()
       const createdNote = { ...mockNote, id: 'new-note-id', title: 'New Note' }
@@ -467,7 +515,7 @@ describe('NoteDetail page', () => {
           '/app/notes/new-note-id',
           {
             replace: true,
-            state: { note: createdNote, fromCreate: true },
+            state: { note: createdNote, fromCreate: true, pageOwner: 'userA' },
           }
         )
       })
@@ -478,7 +526,7 @@ describe('NoteDetail page', () => {
 
       render(
         <MemoryRouter
-          initialEntries={[{ pathname: '/app/notes/123', state: { note: passedNote } }]}
+          initialEntries={[{ pathname: '/app/notes/123', state: withPageOwner({ note: passedNote }) }]}
         >
           <Routes>
             <Route path="/app/notes/:id" element={<NoteDetail />} />
@@ -498,12 +546,32 @@ describe('NoteDetail page', () => {
       expect(mockTrackNoteUsage).toHaveBeenCalledWith('123')
     })
 
+    it('should fetch the note and not render a note that another account stamped', async () => {
+      const passedNote = { ...mockNote, id: '123', title: "Another account's note" }
+
+      render(
+        <MemoryRouter
+          initialEntries={[{ pathname: '/app/notes/123', state: { note: passedNote, pageOwner: 'userB' } }]}
+        >
+          <Routes>
+            <Route path="/app/notes/:id" element={<NoteDetail />} />
+          </Routes>
+        </MemoryRouter>
+      )
+
+      expect(screen.queryByDisplayValue("Another account's note")).not.toBeInTheDocument()
+      await waitFor(() => {
+        expect(mockFetchNote).toHaveBeenCalledWith('123')
+      })
+      expect(screen.queryByDisplayValue("Another account's note")).not.toBeInTheDocument()
+    })
+
     it('should fetch note if passed note ID does not match route ID', async () => {
       const passedNote = { ...mockNote, id: 'different-id', title: 'Wrong Note' }
 
       render(
         <MemoryRouter
-          initialEntries={[{ pathname: '/app/notes/123', state: { note: passedNote } }]}
+          initialEntries={[{ pathname: '/app/notes/123', state: withPageOwner({ note: passedNote }) }]}
         >
           <Routes>
             <Route path="/app/notes/:id" element={<NoteDetail />} />

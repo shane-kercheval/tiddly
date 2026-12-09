@@ -153,6 +153,15 @@ body {
     visibility: hidden;
   }
 
+  /* A page the browser set aside shows only its cover (utils/pageSession.ts)
+     until it reloads. The browser does not paint a hidden page, so on restore it
+     first shows its last frame from before this rule, for 25 to 70 ms in Chrome.
+     A selector on body's children, not a list of elements, so a portal or Clerk
+     modal added after the page was set aside is hidden too. */
+  html[data-page-set-aside] > body > :not([data-page-cover]) {
+    display: none !important;
+  }
+
   /* Loading spinner */
   .spinner {
     @apply animate-spin rounded-full border-2 border-gray-200 border-t-gray-900;

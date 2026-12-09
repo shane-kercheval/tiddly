@@ -5,13 +5,14 @@
  * plus Bookmark-specific tests for unique functionality.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { screen, waitFor, fireEvent } from '@testing-library/react'
+import { act, screen, waitFor, fireEvent } from '@testing-library/react'
 import { useRef } from 'react'
 import userEvent from '@testing-library/user-event'
 import axios from 'axios'
 import { renderWithRouter } from '../test-utils'
 import { runAccountDeletedTeardown } from '../utils/accountDeletedTeardown'
 import { replaceLocation } from '../utils/replaceLocation'
+import { closePage, setPageOwnerForTests } from '../utils/pageSession'
 import { Bookmark } from './Bookmark'
 import { createContentComponentTests } from './__tests__/createContentComponentTests'
 import type { Bookmark as BookmarkType, TagCount } from '../types'
@@ -183,6 +184,24 @@ createContentComponentTests({
 
   afterEach(() => {
     vi.useRealTimers()
+  })
+
+  it('does not ask before unload on a closed page, and still asks on an open one', async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+    renderWithRouter(
+      <Bookmark
+        bookmark={mockBookmark}
+        tagSuggestions={mockTagSuggestions}
+        onSave={mockOnSave}
+        onClose={mockOnClose}
+      />
+    )
+    await user.type(screen.getByPlaceholderText('https://example.com'), 'edited')
+
+    const dispatchUnload = (): boolean => window.dispatchEvent(new Event('beforeunload', { cancelable: true }))
+    expect(dispatchUnload()).toBe(false)
+    act(() => closePage('signed-out'))
+    expect(dispatchUnload()).toBe(true)
   })
 
   it.each(['takeover', 'replacement failure'])('bypasses beforeunload only during confirmed deletion (%s)', async (outcome) => {
@@ -870,6 +889,7 @@ createContentComponentTests({
 
     beforeEach(() => {
       vi.mocked(axios.isAxiosError).mockReturnValue(true)
+      setPageOwnerForTests('userA')
     })
 
     it('should show ConflictDialog when save returns 409', async () => {
@@ -966,6 +986,36 @@ createContentComponentTests({
       const secondCall = mockOnSave.mock.calls[1][0]
       expect(secondCall).not.toHaveProperty('expected_updated_at')
       expect(secondCall).toHaveProperty('title', 'My New Title')
+    })
+
+    it('stores no draft when the page closes after Save My Version resolves and before the form renders clean', async () => {
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+      let resolveSave!: () => void
+      const saved = new Promise<void>((resolve) => { resolveSave = resolve })
+      mockOnSave.mockRejectedValueOnce(create409Error()).mockReturnValueOnce(saved)
+
+      renderWithRouter(
+        <Bookmark bookmark={mockBookmark} tagSuggestions={mockTagSuggestions} onSave={mockOnSave} onClose={mockOnClose} />
+      )
+      await user.clear(screen.getByDisplayValue('Test Bookmark'))
+      await user.type(screen.getByPlaceholderText('Page title'), 'My New Title')
+      await user.click(screen.getByText('Save'))
+      await user.click(await screen.findByRole('button', { name: 'Save My Version' }))
+      await user.click(screen.getByRole('button', { name: 'Confirm Overwrite?' }))
+      await waitFor(() => expect(mockOnSave).toHaveBeenCalledTimes(2))
+
+      // Registered after the editor's await, so it runs after the save handler resumes and before React renders.
+      let storedAtClose: string | null | undefined
+      const closedAfterSave = saved.then(() => {
+        closePage('signed-out')
+        storedAtClose = localStorage.getItem('tiddly:u:userA:draft:bookmark:bookmark-1')
+      })
+      await act(async () => {
+        resolveSave()
+        await closedAfterSave
+      })
+
+      expect(storedAtClose).toBeNull()
     })
 
     it('should close ConflictDialog without action when Do Nothing is clicked', async () => {
