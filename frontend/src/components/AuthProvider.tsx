@@ -77,10 +77,10 @@ const CLERK_APPEARANCE = {
  * useAuthStatus()/useAuthActions() and never the SDK (lint-enforced).
  *
  * Login opens Clerk's prebuilt modal (no hosted-page redirect). Without an
- * explicit returnTo, Clerk's default post-login destination is `/`, where the
- * landing page redirects signed-in users into the app — preserving the
- * pre-Clerk "log in, land in the app" behavior. A returnTo (sanitized here,
- * where it becomes a navigation target) overrides that.
+ * explicit returnTo, Clerk's modal returns the user to the page they signed in
+ * from; on `/`, the landing page then redirects signed-in users into the app.
+ * A returnTo (sanitized here, where it becomes a navigation target) overrides
+ * that.
  *
  * Session expiry keeps the query cache and parked requests for re-authentication.
  * Deliberate logout clears both.
@@ -207,11 +207,17 @@ export function AuthProvider({ children }: AuthProviderProps): ReactNode {
       // same-location target is a no-op: the expiry dialog pins its post-
       // re-auth redirect to the current URL precisely so nothing moves, and
       // an actual navigate() there would needlessly trip the unsaved-changes
-      // blocker (caught live in the M3 rehearsal). Note: these functions are
-      // registered inside clerk-js once at initialization — changes here need
-      // a full page reload, not just HMR.
+      // blocker. Note: these functions are registered inside clerk-js once at
+      // initialization, so changes here need a full page reload, not just HMR.
       routerPush={(to: string) => {
-        if (!isSameLocation(to)) navigate(stripOrigin(to))
+        if (isSameLocation(to)) return
+        // Replace the landing page: it redirects every signed-in visitor, so
+        // leaving it in history makes Back return to the same page.
+        if (window.location.pathname === '/') {
+          navigate(stripOrigin(to), { replace: true })
+        } else {
+          navigate(stripOrigin(to))
+        }
       }}
       routerReplace={(to: string) => {
         if (!isSameLocation(to)) navigate(stripOrigin(to), { replace: true })
