@@ -939,9 +939,12 @@ describe('setupAuthInterceptor', () => {
             config: { headers: {}, _senderUserId: 'userA' },
           }
           await expect(getErrorHandler()?.(error)).rejects.toBe(error)
+          expect(localStorage.getItem('tiddly:u:userA:draft:note:new')).toBe(errorCode === 'account_deleted' ? null : 'draft of userA')
         }
+        expect(localStorage.getItem('tiddly:u:userB:draft:note:new')).toBe('draft of userB')
       } finally {
         stopEvidence()
+        localStorage.clear()
       }
       expect(mockParkRequest).not.toHaveBeenCalled()
       expect(mockOnAccountDeleted).not.toHaveBeenCalled()
