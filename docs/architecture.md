@@ -302,7 +302,7 @@ A separate router (`api/routers/public.py`, prefix `/public`) serves shared cont
 
 Owner-side **share management** lives on the type routers (auth + owner-scoped, fetched by `user_id`): `POST`/`DELETE /{type}/{id}/share` (publish/unpublish) and `POST /{type}/{id}/rotate-share-token`. These write **only** the sharing columns — they never bump `updated_at` or record `ContentHistory` (the column has no `onupdate`, so not assigning it preserves it; this is what keeps a mid-edit publish from reverting an unsaved draft on the client). `public_token` is exposed only on the single-item detail response, never on list/search responses — keeping it off bulk surfaces. (The content MCP's `get_item` proxies an item's detail, so the token can surface there to the owner's own agent; `search_items`/list summaries never include it.)
 
-The operator handles reports using the [public share takedown runbook](../README_DEPLOY.md#take-down-a-public-share).
+The operator handles reports using the [Take down a public share runbook](runbooks/share-takedown.md).
 
 Because public requests have no user, abuse is bounded by an **IP-keyed** rate limit (§6), and the real client IP is resolved via `core/request_utils.py` (`X-Real-IP` first, then `X-Forwarded-For` first entry, then the socket) rather than `request.client.host` — see the drift caveat in §17.
 
