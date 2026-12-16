@@ -424,6 +424,7 @@ What must exist (all present in `clerk/config.dev.json`; apply to prod via `cler
 - **Session token custom claims** (`session.claims`): `email` = `{{user.primary_email_address}}`, `email_verified` = `{{user.email_verified}}` — the backend reads these plain (non-namespaced) claims.
 - **Session clock skew** (`session.allowed_clock_skew`): 5s (default) — the backend independently applies `leeway=5` in its own verification; the two are set to match.
 - **Sign-up mode** (`auth_access_control.sign_up_mode`): `public` on production since the M6a cutover reopened sign-ups (2026-07-15); it was `restricted` from instance activation until the cutover reconciled the user import. (Dev stays `public`.)
+- **Blocklist** (`auth_access_control.blocklist_enabled`) stays off at launch. Commit `true` in `clerk/config.dev.json` only after Shane approves the production change and the blocklist is enabled there. If Shane declines, turn it back off in development after the rehearsal. A `clerk config put` could enable it too early from a file that sets it to `true`, or switch it back off from a file that still sets it to `false`. Verify the production setting after each config promotion.
 - **MFA and passkeys**: off (deferred with the Pro-plan decision; see the migration plan's adoption register).
 
 #### 6d. Google social connection (production credentials)
@@ -535,6 +536,64 @@ The `ai_usage_analytics` view and the `pgcrypto` extension it depends on are cre
    SELECT COUNT(*) FROM ai_usage;             -- 0 initially
    SELECT COUNT(*) FROM ai_usage_analytics;   -- 0 initially; view must exist
    ```
+
+---
+
+## Take down a public share
+
+The operator decides whether to take down a shared page under the [Acceptable Use section of the Terms of Service](frontend/src/content/prose/terms.md#acceptable-use). Reports to `support@tiddly.me` arrive in the operator's iCloud inbox. Check Junk too. Inbox controls are the only limit on report volume. Tiddly has no content filter for public shares.
+
+### First offense
+
+1. Open the Railway Postgres shell. A production write requires approval for that specific change. Show the exact command and obtain approval before running it.
+2. Take the type and token from `https://tiddly.me/shared/{bookmarks|notes|prompts}/{token}`. Use `bookmarks`, `notes`, or `prompts` as the table name, according to the type in the URL. The token goes into production SQL. Continue only if the token is exactly 43 characters and each is a letter, digit, `-`, or `_`. The generator, `secrets.token_urlsafe(32)`, uses ASCII letters and digits.
+
+   ```sql
+   SELECT id, user_id, is_public, deleted_at FROM <table> WHERE public_token = '<token>';
+   ```
+
+   If a row matches, proceed to step 3 regardless of `is_public` and `deleted_at`. Unpublishing through the share controls keeps `public_token`, so republishing can restore a URL that already returns `404`. Restoring an item from Trash clears `deleted_at` and keeps the sharing fields, so the URL can also come back after a restore. If no row matches, the table no longer has the reported token, as when it has been rotated or cleared, so the URL cannot come back.
+
+3. After approval, unpublish the item and clear the token in one statement. The `ck_bookmark_public_requires_token`, `ck_note_public_requires_token`, and `ck_prompt_public_requires_token` constraints require a token while the item is public. This write leaves `updated_at` alone and creates no version-history entry, as with the owner-side share endpoints. If the owner republishes, Tiddly issues a new token and the reported URL stays invalid.
+
+   ```sql
+   UPDATE <table> SET is_public = false, public_token = NULL WHERE public_token = '<token>';
+   ```
+
+4. Confirm the update affected one row. As a signed-out visitor, confirm `GET /public/<type>/<token>` returns `404` from the API and the original share page says "This shared item isn't available". Successful public API reads carry `Cache-Control: public, max-age=0, must-revalidate`, so a browser revalidates a cached response on the next request.
+5. If the owner should be notified, use the row's `user_id` to find `users.external_auth_id` and look up their email in Clerk. `users.email` can be null. Write from `support@tiddly.me` because the backend has no outbound email integration.
+
+### Repeat abuse
+
+Delete the user in Clerk after obtaining approval for that change. [The Terms of Service allow suspension or termination for violations](frontend/src/content/prose/terms.md#by-us). The `user.deleted` webhook deletes the Tiddly account, shares, and personal access tokens. After the webhook commits and evicts the auth cache, the deletion marker in `deleted_identities` makes a still-valid Clerk session, CLI, or connector token receive `401` with `error_code: "account_deleted"`. A deleted personal access token receives `401` with "Invalid or expired token". A new signup receives a new Clerk user ID, so the same email can sign up again while the blocklist is off.
+
+Verify that Clerk's webhook log shows a successful delivery. `SELECT 1 FROM users WHERE external_auth_id = '<clerk user id>'` must return no row, and the same `external_auth_id` must exist in `deleted_identities`. Use step 6f if the delivery failed. To verify the two `401` responses, rehearse on development with a throwaway account's still-valid session or CLI token and a deleted personal access token.
+
+### Blocklist for repeat abuse
+
+The blocklist requires Clerk Pro and is off at launch. Clerk listed Pro at $25 per month or $20 per month billed annually on November 29, 2026. Shane decides whether to upgrade. Clerk's development instances can exercise Pro features, so a successful development rehearsal establishes behavior only for that instance. [Clerk pricing](https://clerk.com/pricing)
+
+Before enabling the blocklist in production, enable `auth_access_control.blocklist_enabled` in development, add a throwaway email, and attempt Google signup with that email. Use the result to establish whether the blocklist covers Google signup.
+
+If Shane declines to enable the blocklist in production, turn it back off in development. If he approves the production change, enable it in production first, then re-pull and commit `clerk/config.dev.json` from development with the blocklist enabled. Step 6c can apply that file to production, so committing `true` early could turn on the production blocklist during a later promotion. [Clerk config workflow](clerk/README.md#update-it-when-the-dev-instance-config-changes)
+
+Once the production blocklist is enabled, obtain approval for each subsequent repeat abuser, add their email to the blocklist, and then delete the Clerk account. [Clerk's guide to restricting access](https://clerk.com/docs/guides/secure/restricting-access)
+
+### Preserve data during a dispute
+
+Use this procedure only after Shane approves a Clerk Pro upgrade and the development rehearsal below passes. A Clerk ban revokes sessions and keeps the account and any linked Google or Apple identity occupied. The backend verifies CLI access tokens against Clerk's public keys, so an already-issued token can remain valid for up to 24 hours and can call `POST /tokens/`. [Clerk's ban-user reference](https://clerk.com/docs/reference/backend/user/ban-user)
+
+1. Rehearse in development. Sign in to the CLI with a throwaway account, ban it, force a token refresh, and try `POST /tokens/`. If Clerk still refreshes the token, require revocation of the user's OAuth grants and rehearse again. Drop this procedure if grant revocation cannot close that path.
+2. Once the rehearsal passes and you have approval, ban the user in Clerk. Match the Clerk user ID against `users.external_auth_id` to get the internal `users.id` for `<user_id>` below. Show the exact statements and obtain approval for each production write before deleting personal access tokens and clearing all share tokens for the user.
+
+   ```sql
+   DELETE FROM api_tokens WHERE user_id = '<user_id>';
+   UPDATE bookmarks SET is_public = false, public_token = NULL WHERE user_id = '<user_id>' AND public_token IS NOT NULL;
+   UPDATE notes SET is_public = false, public_token = NULL WHERE user_id = '<user_id>' AND public_token IS NOT NULL;
+   UPDATE prompts SET is_public = false, public_token = NULL WHERE user_id = '<user_id>' AND public_token IS NOT NULL;
+   ```
+
+3. After 24 hours plus the backend's five-second clock leeway, obtain approval for each production write again and repeat all four statements. This deletes any personal access tokens the user created and revokes any shares they published during that window.
 
 ---
 

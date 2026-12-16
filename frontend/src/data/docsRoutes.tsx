@@ -210,7 +210,7 @@ export const DOCS_ROUTES: DocsRoute[] = [
     path: '/docs/faq',
     label: 'Docs: FAQ',
     searchText:
-      'faq frequently asked questions help support troubleshooting how does '
+      'faq frequently asked questions help contact support email report a shared page troubleshooting how does '
       + 'clicking content list bookmarks notes prompts filter collection sidebar '
       + 'tags rename delete inactive archive trash difference version history '
       + 'restore retention plan free pro relationships content limit storage '

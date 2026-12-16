@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom'
 import { useClerk, useReverification, useUser } from '@clerk/clerk-react'
 import { AppleRevocationInstructions } from '../components/AppleRevocationInstructions'
 import { isDevMode } from '../config'
+import { SUPPORT_EMAIL } from '../constants/support'
 import { useAuthActions } from '../hooks/useAuthActions'
 import { usePageTitle } from '../hooks/usePageTitle'
 import {
@@ -48,7 +49,7 @@ function UnconfirmedDeletionMessage(): ReactNode {
       </p>
       <p>
         A sign-in prompt only means this browser is signed out. It does not confirm deletion.
-        If you still cannot tell what happened, contact <a className="underline" href="mailto:support@tiddly.me">support@tiddly.me</a>.
+        If you still cannot tell what happened, contact <a className="underline" href={`mailto:${SUPPORT_EMAIL}`}>{SUPPORT_EMAIL}</a>.
       </p>
       <a className="inline-flex min-h-11 items-center font-medium text-blue-800 underline" href={DELETE_ACCOUNT_PATH}>
         Reload the Delete account page

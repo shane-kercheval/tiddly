@@ -205,5 +205,14 @@
         "answer": "This applies to the CLI/token setup path (OAuth connections manage their own access per app). It's not required, but recommended if you enable both servers: separate tokens let you revoke access to one server without affecting the other, and make it easier to track usage. `tiddly mcp configure` does this automatically."
       }
     ]
+  },
+  {
+    "section": "Support",
+    "items": [
+      {
+        "question": "How do I contact support or report a problem?",
+        "answer": "Email [support@tiddly.me](mailto:support@tiddly.me) for help with Tiddly or to report a problem. If you're reporting a shared page, include its URL and a brief description of the problem."
+      }
+    ]
   }
 ]

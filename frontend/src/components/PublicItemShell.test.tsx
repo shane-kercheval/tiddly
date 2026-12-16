@@ -1,11 +1,8 @@
-/**
- * Tests for PublicItemShell: the loading / not-found / archived states and the
- * logged-out "what is Tiddly?" blurb (shown only to anonymous visitors).
- */
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
+import { SUPPORT_EMAIL } from '../constants/support'
 import { PublicItemShell } from './PublicItemShell'
 
 vi.mock('./SaveACopy', () => ({ SaveACopy: () => <button>save-stub</button> }))
@@ -20,6 +17,8 @@ const axiosErr = (status?: number): unknown => ({
   response: status === undefined ? undefined : { status },
 })
 
+const SHARE_PATH = '/shared/notes/tok'
+
 function renderShell(overrides: {
   isLoading?: boolean
   isError?: boolean
@@ -28,7 +27,7 @@ function renderShell(overrides: {
   onRetry?: () => void
 } = {}): void {
   render(
-    <MemoryRouter>
+    <MemoryRouter initialEntries={[`${SHARE_PATH}?source=test#heading`]}>
       <PublicItemShell
         type="notes"
         token="tok"
@@ -61,6 +60,21 @@ describe('PublicItemShell', () => {
     renderShell()
     expect(screen.queryByText(BLURB)).toBeNull()
     expect(screen.getByText('item content')).toBeInTheDocument()
+  })
+
+  it.each([
+    { visitor: 'signed-in', isAuthenticated: true },
+    { visitor: 'signed-out', isAuthenticated: false },
+  ])('shows both support links to a $visitor visitor', ({ isAuthenticated }) => {
+    mockAuth.isAuthenticated = isAuthenticated
+    mockAuth.userId = isAuthenticated ? 'u' : null
+    renderShell()
+
+    const shareUrl = `${window.location.origin}${SHARE_PATH}`
+    expect(screen.getByRole('link', { name: 'Contact' }))
+      .toHaveAttribute('href', `mailto:${SUPPORT_EMAIL}`)
+    expect(screen.getByRole('link', { name: 'Report this page' }))
+      .toHaveAttribute('href', `mailto:${SUPPORT_EMAIL}?subject=Report%20a%20shared%20page&body=${encodeURIComponent(shareUrl)}`)
   })
 
   it('renders the archived badge when archived', () => {
