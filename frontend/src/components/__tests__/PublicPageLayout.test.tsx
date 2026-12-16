@@ -8,7 +8,7 @@
  * right-aligned actions under the sidebar.
  */
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { render, screen, within } from '@testing-library/react'
 import { createMemoryRouter, RouterProvider } from 'react-router-dom'
 import { PublicPageLayout, PublicSharedTocLayout } from '../PublicPageLayout'
 import { useRightSidebarStore, computeMaxWidth, getEffectiveSidebarWidth, MIN_CONTENT_WIDTH } from '../../stores/rightSidebarStore'
@@ -34,6 +34,7 @@ function renderTree(initialPath: string): HTMLElement {
         element: <PublicSharedTocLayout />,
         children: [
           { path: '/shared/notes/:token', element: <div>Note Content</div> },
+          { path: '/shared/prompts/:token', element: <div>Prompt Content</div> },
         ],
       },
     ],
@@ -66,6 +67,7 @@ describe('public layout chrome (single-sourced across variants)', () => {
     expect(screen.getAllByRole('link', { name: 'Docs' }).length).toBe(2)
     expect(screen.getByText('Changelog Content')).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Privacy Policy' })).toBeInTheDocument()
+    expect(within(screen.getByRole('contentinfo')).queryByRole('link', { name: 'Report this page' })).toBeNull()
   })
 
   it('shared ToC pages render the same chrome', () => {
@@ -74,6 +76,13 @@ describe('public layout chrome (single-sourced across variants)', () => {
     expect(screen.getByLabelText('Home')).toBeInTheDocument()
     expect(screen.getByText('Note Content')).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Privacy Policy' })).toBeInTheDocument()
+  })
+
+  it.each(['bookmarks', 'notes', 'prompts'])('puts the report link in the footer of shared %s', (type) => {
+    renderTree(`/shared/${type}/tok`)
+
+    const footer = within(screen.getByRole('contentinfo'))
+    expect(footer.getByRole('link', { name: 'Report this page' })).toBeInTheDocument()
   })
 
   it('does not render the docs sidebar', () => {

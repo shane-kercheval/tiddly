@@ -8,13 +8,13 @@
  * mechanism (container queries) rather than the rendered geometry.
  */
 import { describe, it, expect } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { render, screen, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { Footer } from '../Footer'
 
-function renderFooter(): HTMLElement {
+function renderFooter(path = '/'): HTMLElement {
   const { container } = render(
-    <MemoryRouter>
+    <MemoryRouter initialEntries={[path]}>
       <Footer />
     </MemoryRouter>,
   )
@@ -27,6 +27,24 @@ describe('Footer', () => {
     for (const name of ['Docs', 'Privacy Policy', 'Terms of Service', 'License', 'GitHub']) {
       expect(screen.getByRole('link', { name })).toBeInTheDocument()
     }
+  })
+
+  it.each(['bookmarks', 'notes', 'prompts'])('puts the report link in the footer links on a shared %s page', (type) => {
+    const pathname = `/shared/${type}/tok`
+    const footer = within(renderFooter(`${pathname}?source=test#heading`))
+    const report = footer.getByRole('link', { name: 'Report this page' })
+    const docs = footer.getByRole('link', { name: 'Docs' })
+    expect(report).toHaveAttribute(
+      'href',
+      `mailto:support@tiddly.me?subject=Report%20a%20shared%20page&body=${encodeURIComponent(window.location.origin + pathname)}`,
+    )
+    expect(report.parentElement).toBe(docs.parentElement)
+    expect(report.className).toBe(docs.className)
+  })
+
+  it.each(['/docs/faq', '/shared/unknown/tok', '/shared/notes/tok/extra'])('omits the report link on %s', (pathname) => {
+    const footer = within(renderFooter(pathname))
+    expect(footer.queryByRole('link', { name: 'Report this page' })).toBeNull()
   })
 
   it('drives its layout from its own width, not the viewport', () => {

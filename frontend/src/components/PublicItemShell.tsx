@@ -2,15 +2,16 @@
  * Shared chrome for the public read view, wrapping the reused detail render
  * component (`Note` / `Bookmark` / `Prompt` in `readOnly` mode).
  *
- * Owns the loading and error states, archived banner, and shared page actions.
+ * Owns the cross-cutting pieces every shared page needs — loading state,
+ * not-found state, the "archived" banner, and the auth-aware Save-a-copy bar —
+ * so the per-type page wrappers stay thin (fetch + adapt + render).
  */
 import { useEffect } from 'react'
 import type { ReactNode } from 'react'
 import axios from 'axios'
-import { Link, useLocation } from 'react-router-dom'
+import { Link } from 'react-router-dom'
 import { LoadingSpinner } from './ui'
 import { SaveACopy } from './SaveACopy'
-import { SUPPORT_EMAIL } from '../constants/support'
 import { useAuthStatus } from '../hooks/useAuthStatus'
 import { useRightSidebarStore } from '../stores/rightSidebarStore'
 
@@ -37,8 +38,6 @@ interface PublicItemShellProps {
   children: ReactNode
 }
 
-const SUPPORT_LINK_CLASS = 'inline-flex min-h-11 items-center text-sm text-gray-700 underline'
-
 export function PublicItemShell({
   type,
   token,
@@ -50,8 +49,10 @@ export function PublicItemShell({
   tocEnabled = false,
   children,
 }: PublicItemShellProps): ReactNode {
+  // Drives the "what is Tiddly?" blurb, shown only to logged-out visitors who
+  // may not recognize the product. (In dev mode the user is always
+  // "authenticated", so the blurb only appears against a real signed-in session.)
   const { isAuthenticated, isLoading: authLoading } = useAuthStatus()
-  const { pathname } = useLocation()
 
   const setActivePanel = useRightSidebarStore((state) => state.setActivePanel)
 
@@ -115,11 +116,7 @@ export function PublicItemShell({
     )
   }
 
-  // The signed-out blurb never renders in dev mode because AuthProvider always reports signed in.
   const showBlurb = !authLoading && !isAuthenticated
-  const contactHref = `mailto:${SUPPORT_EMAIL}`
-  const shareUrl = `${window.location.origin}${pathname}`
-  const reportHref = `${contactHref}?subject=Report%20a%20shared%20page&body=${encodeURIComponent(shareUrl)}`
 
   return (
     // Pull up on mobile to trim the layout's generous top padding, which is too
@@ -133,14 +130,12 @@ export function PublicItemShell({
         </div>
       )}
 
+      {/* Primary action, left-aligned above the content so it's obvious. The
+          blurb explains the product to logged-out visitors who land here cold. */}
       <div className="mb-3 sm:mb-5 flex flex-wrap items-center gap-x-4 gap-y-2">
         <SaveACopy type={type} token={token} />
-        <div className="flex flex-wrap items-center gap-x-3">
-          <a href={contactHref} className={SUPPORT_LINK_CLASS}>Contact</a>
-          <a href={reportHref} className={SUPPORT_LINK_CLASS}>Report this page</a>
-        </div>
         {showBlurb && (
-          <p className="basis-full text-sm text-gray-500 sm:basis-auto">
+          <p className="text-sm text-gray-500">
             Tiddly is a home for your bookmarks, notes, and prompts.{' '}
             <Link to="/features" target="_blank" rel="noopener noreferrer" className="font-medium text-gray-700 underline">Learn more</Link>
           </p>
