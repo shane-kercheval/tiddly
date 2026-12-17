@@ -21,6 +21,11 @@
       "max_attempts": 10
     }
   },
+  "auth_biometric": {
+    "enrollment_prompt_after_sign_in": false,
+    "enrollment_prompt_after_sign_up": false,
+    "used_for_sign_in": false
+  },
   "auth_email": {
     "immutable": false,
     "required_for_sign_up": true,
@@ -46,7 +51,9 @@
   },
   "auth_passkey": {
     "allow_autofill": true,
+    "enabled": false,
     "satisfies_second_factor": false,
+    "second_factor_on_web": false,
     "show_sign_in_button": true,
     "used_for_sign_in": false
   },
@@ -55,6 +62,7 @@
       "enabled": true
     },
     "disable_hibp": false,
+    "disable_password_reverification": false,
     "enabled": true,
     "enforce_hibp_on_sign_in": true,
     "max_length": 0,
@@ -115,16 +123,22 @@
       "terms_of_service_url": "https://tiddly.me/terms"
     }
   },
-  "config_version": "v1_d30f4ea5",
+  "config_version": "v1_0b28c8a0",
+  "connection_oauth_agentid": {
+    "authenticatable": true,
+    "block_email_subaddresses": false,
+    "client_id": "",
+    "client_secret": "",
+    "enabled": false
+  },
   "connection_oauth_apple": {
     "authenticatable": true,
     "block_email_subaddresses": false,
-    "bundle_id": "",
-    "client_id": "",
-    "client_secret": "",
-    "enabled": false,
-    "key_id": "",
-    "team_id": ""
+    "bundle_id": "me.tiddly.ios",
+    "client_id": "me.tiddly.web",
+    "enabled": true,
+    "key_id": "8ZUP93HU54",
+    "team_id": "P4BZHN87BL"
   },
   "connection_oauth_atlassian": {
     "authenticatable": true,
@@ -147,6 +161,7 @@
     "client_secret": "",
     "enabled": false
   },
+  "connection_oauth_chatgpt": null,
   "connection_oauth_coinbase": {
     "authenticatable": true,
     "block_email_subaddresses": false,
@@ -182,7 +197,9 @@
     "block_email_subaddresses": false,
     "client_id": "",
     "client_secret": "",
-    "enabled": false
+    "credential_type": "oauth_app",
+    "enabled": false,
+    "show_account_selector_prompt": false
   },
   "connection_oauth_gitlab": {
     "authenticatable": true,
@@ -314,10 +331,17 @@
     "enabled": false
   },
   "connections_oauth_custom": {},
+  "federated_sign_in": {
+    "provider": null
+  },
+  "native_app_minimum_versions": {
+    "android": {},
+    "ios": {}
+  },
   "organization_settings": {
     "admin_delete_enabled": true,
     "creator_role": "org:admin",
-    "domains_default_role": "",
+    "domains_default_role": "org:member",
     "domains_enabled": false,
     "domains_enrollment_modes": [],
     "enabled": false,
@@ -361,6 +385,21 @@
       "email_verified": "{{user.email_verified}}"
     },
     "lifetime": 60
+  },
+  "session_settings": {
+    "inactivity_timeout": {
+      "duration_seconds": 0,
+      "enabled": false
+    },
+    "maximum_lifetime": {
+      "duration_seconds": 604800,
+      "enabled": true
+    },
+    "multi_session_enabled": false,
+    "native_maximum_lifetime": null
+  },
+  "session_transfers": {
+    "enabled": false
   },
   "user_model": {
     "first_name": {
