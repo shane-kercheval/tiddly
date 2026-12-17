@@ -390,9 +390,9 @@ Use the **literal custom domains** (matching the live services), not `${{...RAIL
 
 ### Step 6: Configure Clerk
 
-Clerk provides authentication for the web app (embedded sign-in components, no hosted redirect page) and token verification material for the backend. One Clerk **application** carries two paired **instances**: development (`pk_test_`/`sk_test_`, works on localhost with no DNS) and production (`pk_live_`/`sk_live_`, requires DNS on your domain). Users and secrets never transfer between instances; configuration is promoted dev → prod with `clerk deploy`.
+Clerk provides authentication for the web app through embedded sign-in components and token verification material for the backend. One Clerk application has two paired instances, development (works on localhost with no DNS) and production (requires DNS on your domain). Users and secrets are separate in each instance. After initial production instance creation, promote changes using targeted `clerk config patch --instance prod` requests as described in section 6c.
 
-This section is deliberately specific about WHAT must exist in Clerk and gives only general dashboard direction — dashboard click-paths rot; settings do not. Nearly everything below is scriptable through the Clerk CLI (`clerk auth login` once, then `clerk apps create`, `clerk config pull/patch/put`, `clerk deploy`, `clerk env pull`); the committed `clerk/config.dev.json` is the reviewable source of truth for instance configuration (see `clerk/README.md`).
+Authenticate the Clerk CLI once with `clerk auth login`. The committed `clerk/config.dev.json` records the development instance configuration for review and drift detection (see [Clerk instance configuration](clerk/README.md)). The dashboard holds the provider credentials and settings that the CLI cannot export.
 
 > **Migration history (see `docs/implementation_plans/2026-07-02-clerk-migration.md`):** Clerk is the only identity provider. The app ran on Auth0 until the 2026-07-15 cutover and dual-accepted both issuers through a migration window; the M6b decommission (2026-07-31) removed the Auth0 verification path, all code references, the database columns, the environment variables, and finally the Auth0 tenants themselves. Nothing in this guide depends on Auth0 anymore.
 
@@ -401,7 +401,7 @@ This section is deliberately specific about WHAT must exist in Clerk and gives o
 What must exist: a Clerk application (ours: "Tiddly") with its development instance, and a production instance bound to the apex domain (`tiddly.me`).
 
 1. `clerk apps create "Tiddly"` creates the application + development instance.
-2. `clerk deploy` (interactive, human terminal) creates the production instance, registers the domain, clones the dev configuration to production, and prints the DNS records and OAuth to-dos. `clerk deploy status` (read-only) reports pending records and validation state at any time.
+2. For initial production instance creation, run `clerk deploy` in an interactive terminal. It creates the production instance, registers the domain, clones the dev configuration, and prints the DNS records and OAuth to-dos. `clerk deploy status` (read-only) reports pending records and validation state at any time.
 
 #### 6b. DNS records (production instance only)
 
@@ -416,15 +416,17 @@ Five CNAME records on the domain, values printed by `clerk deploy` (the mail val
 
 Records must be **DNS-only (not proxied)** or Clerk's validation fails. Propagation + SSL issuance can take up to 48h (typically minutes). Monitor via `clerk deploy status` or Dashboard → Domains.
 
-#### 6c. Instance configuration (both instances — promoted from the committed dev config)
+#### 6c. Instance configuration (both instances)
 
-What must exist (all present in `clerk/config.dev.json`; apply to prod via `clerk deploy` or `clerk config put --instance prod --file clerk/config.dev.json`):
+To promote settings to the existing production instance, capture `clerk config pull --instance prod` before the change and prepare a JSON patch of the specific settings to change. Run `clerk config patch --instance prod` with the patch, previewing it with `--dry-run` first. Capture another production pull afterward and verify that only the intended settings and config revision changed. Never use `clerk config put` or `clerk deploy` to promote settings to an existing production instance, because whole-instance replacements can overwrite production-specific settings and credentials. See the [Clerk promotion procedure](clerk/README.md#promotion-to-production).
 
-- **Auth strategies**: email/password enabled; `email_code` enabled as a sign-in strategy (this is what gives passwordless-imported users their first sign-in path); Google social connection enabled.
+Both instances must have the following configuration.
+
+- **Auth strategies.** Enable email/password, `email_code` (which gives passwordless-imported users their first sign-in path), and the Google and Apple social connections. Apple is enabled on development and must be enabled on production before release.
 - **Session token custom claims** (`session.claims`): `email` = `{{user.primary_email_address}}`, `email_verified` = `{{user.email_verified}}` — the backend reads these plain (non-namespaced) claims.
 - **Session clock skew** (`session.allowed_clock_skew`): 5s (default) — the backend independently applies `leeway=5` in its own verification; the two are set to match.
 - **Sign-up mode** (`auth_access_control.sign_up_mode`): `public` on production since the M6a cutover reopened sign-ups (2026-07-15); it was `restricted` from instance activation until the cutover reconciled the user import. (Dev stays `public`.)
-- **Blocklist** (`auth_access_control.blocklist_enabled`) stays off at launch. Commit `true` in `clerk/config.dev.json` only after Shane approves the production change and the blocklist is enabled there. If Shane declines, turn it back off in development after the rehearsal. A `clerk config put` could enable it too early from a file that sets it to `true`, or switch it back off from a file that still sets it to `false`. Verify the production setting after each config promotion. For the procedure, see [Blocklist for repeat abuse](docs/runbooks/share-takedown.md#blocklist-for-repeat-abuse).
+- **Blocklist.** `auth_access_control.blocklist_enabled` stays off at launch. Once Shane approves enabling it in production, update the production setting only through `clerk config patch --instance prod` scoped to that field. Verify the setting with `clerk config pull --instance prod` afterward. For the procedure, see [Blocklist for repeat abuse](docs/runbooks/share-takedown.md#blocklist-for-repeat-abuse).
 - **MFA and passkeys**: off (deferred with the Pro-plan decision; see the migration plan's adoption register).
 
 #### 6d. Google social connection (production credentials)
@@ -432,7 +434,20 @@ What must exist (all present in `clerk/config.dev.json`; apply to prod via `cler
 Dev instances use Clerk's shared Google credentials; production requires your own:
 
 1. Google Cloud Console → your existing OAuth **Web application** client (the same one may serve multiple IdPs) → add Clerk's **authorized redirect URI** for the production instance — copy the exact value from Dashboard → SSO connections → Google (it is served from your Frontend API domain, e.g. `https://clerk.<domain>/v1/oauth_callback`; always paste what Clerk displays).
-2. Provide the Client ID + Client Secret to the production instance's Google connection (via re-running `clerk deploy`, or the dashboard's Google connection settings). Use **custom credentials**, not Clerk's development-shared ones.
+2. In the production instance's Google connection settings in the Clerk dashboard, enable custom credentials and enter your Google Client ID and Client Secret.
+
+#### Apple social connection (custom credentials, both instances)
+
+Configure both instances with Tiddly's own Apple credentials so the development sign-in exercises the same Services ID, Team ID and private key intended for production.
+
+1. In the Apple Developer portal, enable the Sign in with Apple capability on the primary App ID (`me.tiddly.ios`) and associate the web Services ID (`me.tiddly.web`) with it. For each Clerk instance, add its Frontend API domain (production uses `clerk.<domain>`) and the exact return URL displayed in that instance's Apple social connection settings to the Services ID configuration.
+2. Create an Apple Sign in with Apple key associated with the primary App ID. Keep the downloaded `.p8` private key in the operator's password manager along with the corresponding Key ID.
+3. In the Apple Developer portal under Email Communication, register the Email Source for Apple Private Email Relay displayed in each instance's Apple connection settings. This registration is required for Clerk's sign-in codes to reach users who choose Hide My Email.
+4. Before changing production, capture `clerk config pull --instance prod` in a private file. In the Clerk dashboard, select custom credentials on the development instance. On production, select custom credentials if the page shows that switch. Enter the Services ID, Team ID, Key ID and contents of the `.p8` file in the corresponding fields before saving the Apple connection with sign-up and sign-in enabled. Entering the key first prevents users from seeing an Apple sign-in button that fails because the key is missing.
+5. For production, scope `clerk config patch --instance prod` to `connection_oauth_apple` and include the intended `enabled`, `client_id` (Services ID), `team_id`, `key_id` and `bundle_id` (`me.tiddly.ios`) values. Omit `client_secret` and `apple_email_source` from the patch. Preview it with `--dry-run`. The dry run should show only `bundle_id` changing. A proposed change to any other field means the dashboard entry and the patch disagree. Compare both with the values in the password manager, correct the wrong one, and preview the patch again before applying it. Capture `clerk config pull --instance prod` afterward and verify that only the Apple connection and config revision changed.
+6. On the target instance, sign up on the web with Apple using Hide My Email, verify legal consent is recorded, and confirm a Clerk sign-in code reaches the forwarding inbox. On development, refresh the committed config using the [Clerk config refresh procedure](clerk/README.md#update-it-when-the-dev-instance-config-changes).
+
+Follow [Clerk's Apple social connection guide](https://clerk.com/docs/guides/configure/auth-strategies/social-connections/apple) for the provider-side setup. Native Sign in with Apple uses the separate [native application registration](docs/ios-clerk-migration-guide.md#what-you-build-with).
 
 #### 6e. Environment variables recap
 
