@@ -424,6 +424,7 @@ What must exist (all present in `clerk/config.dev.json`; apply to prod via `cler
 - **Session token custom claims** (`session.claims`): `email` = `{{user.primary_email_address}}`, `email_verified` = `{{user.email_verified}}` — the backend reads these plain (non-namespaced) claims.
 - **Session clock skew** (`session.allowed_clock_skew`): 5s (default) — the backend independently applies `leeway=5` in its own verification; the two are set to match.
 - **Sign-up mode** (`auth_access_control.sign_up_mode`): `public` on production since the M6a cutover reopened sign-ups (2026-07-15); it was `restricted` from instance activation until the cutover reconciled the user import. (Dev stays `public`.)
+- **Blocklist** (`auth_access_control.blocklist_enabled`) stays off at launch. Commit `true` in `clerk/config.dev.json` only after Shane approves the production change and the blocklist is enabled there. If Shane declines, turn it back off in development after the rehearsal. A `clerk config put` could enable it too early from a file that sets it to `true`, or switch it back off from a file that still sets it to `false`. Verify the production setting after each config promotion. For the procedure, see [Blocklist for repeat abuse](docs/runbooks/share-takedown.md#blocklist-for-repeat-abuse).
 - **MFA and passkeys**: off (deferred with the Pro-plan decision; see the migration plan's adoption register).
 
 #### 6d. Google social connection (production credentials)

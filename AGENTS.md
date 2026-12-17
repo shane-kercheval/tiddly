@@ -91,6 +91,8 @@ LLM-based evaluations for agentic tool behavior. Currently covers MCP servers; e
 
 `docs/implementation_plans/` contains dated plans for past and in-progress features. `docs/` also has high-level design documents (e.g., `ai-integration.md`, `content-versioning.md`, `connection-pool-tuning.md`). **Before designing a new feature or refactoring a system, check `docs/` for existing plans and design decisions.**
 
+`docs/runbooks/` contains operational procedures, one file per procedure.
+
 ## Security Tests (`backend/tests/security/`)
 
 Includes SSRF tests (run locally) and live penetration tests (`deployed/test_live_penetration.py`) that run against production. **After changes to auth, API endpoints, or input validation, update these tests and remind the user to run the deployed security tests against production.**
