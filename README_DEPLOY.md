@@ -67,6 +67,17 @@ Redis is used for:
 - **Auth caching**: 5-minute TTL cache for user lookups to reduce database load
 - **Fail-open mode**: If Redis is unavailable, requests are allowed (degraded mode)
 
+### Step 2c: Database backups and log retention
+
+Production settings, read from the Railway dashboard on 2026-12-17:
+
+- Postgres has daily, weekly, and monthly volume backup schedules. Railway retains those backups for 6, 27, and 89 days respectively. Point-in-time recovery is off. Redis has no backup schedule. [Railway backup schedules](https://docs.railway.com/reference/backups)
+- The workspace is on the Pro plan, which makes logs available for 30 days. Railway stores older logs, and upgrading the plan restores access to them. Railway does not specify when those logs are deleted. HTTP and deployment logs can include IP addresses and account identifiers. [Railway log retention](https://docs.railway.com/reference/logging)
+
+Railway also creates a volume backup before applying a security patch. A Railway employee confirmed that the Postgres pre-security-patch backup is automatically deleted 30 days after creation. [Railway staff confirmation](https://station.railway.com/questions/pre-security-patch-backup-retention-and-4f64fd31)
+
+The Privacy Policy's 89-day database backup bound depends on these retention periods. Update the Privacy Policy before increasing scheduled backup retention or enabling point-in-time recovery.
+
 ### Step 3: Create Services
 
 Create the services (6 deployed today; `orphan-relationships` is deferred — see the table above), each connected to your GitHub repo:

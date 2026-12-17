@@ -1,5 +1,21 @@
 [
   {
+    "month": "December 2026",
+    "theme": "Privacy Policy and Terms Update",
+    "categories": [
+      {
+        "label": "Improved",
+        "emoji": "✨",
+        "entries": [
+          {
+            "title": "Updated Privacy Policy and Terms of Service",
+            "description": "In preparation for the iOS app launch, we updated our [Privacy Policy](/privacy) and [Terms of Service](/terms) to cover all Tiddly clients and APIs, disclose iOS analytics and sign-in, explain public sharing, account deletion and retention, and clarify privacy rights, operator access and content licensing. The minimum age to use Tiddly increases from 13 to 18. Effective December 17, 2026 for accounts created on or after that date, and January 16, 2027 for accounts created before it. Existing users receive advance notice by email."
+          }
+        ]
+      }
+    ]
+  },
+  {
     "month": "October 2026",
     "theme": "Current-Generation AI Models",
     "categories": [

@@ -25,4 +25,39 @@ describe('validateFaq', () => {
     expect(() => validateFaq([{ section: 'X', items: [{ answer: 'a' }] }])).toThrow(/missing a question/)
     expect(() => validateFaq([{ section: 'X', items: [{ question: 'q' }] }])).toThrow(/missing an answer/)
   })
+
+  it('preserves a valid platforms array', () => {
+    const sections = [{ section: 'X', items: [{ question: 'q', answer: 'a', platforms: ['web', 'ios'] }] }]
+    expect(validateFaq(sections)).toEqual(sections)
+  })
+
+  it.each([['web'], [null], [[]], [['android']], [['web', 'android']], [['web', 'web']]])('rejects invalid platforms %j', (platforms) => {
+    const sections = [{ section: 'X', items: [{ question: 'q', answer: 'a', platforms }] }]
+    expect(() => validateFaq(sections)).toThrow(/platforms/)
+  })
+
+  it('allows platforms to be absent beside a tagged item', () => {
+    const sections = [{ section: 'X', items: [
+      { question: 'q1', answer: 'a1' },
+      { question: 'q2', answer: 'a2', platforms: ['ios'] },
+    ] }]
+    expect(validateFaq(sections)).toEqual(sections)
+    expect(validateFaq(sections)[0].items[0]).not.toHaveProperty('platforms')
+  })
+})
+
+describe('FAQ platform applicability', () => {
+  it('retains an account deletion question when filtering for iOS', () => {
+    const iosItems = FAQ_SECTIONS.flatMap((section) => section.items)
+      .filter((item) => item.platforms === undefined || item.platforms.includes('ios'))
+    expect(iosItems.map((item) => item.question)).toContain('How do I delete my account from the iOS app?')
+  })
+
+  it('tags every AI Features item for the web only', () => {
+    const aiSection = FAQ_SECTIONS.find((section) => section.section === 'AI Features')
+    expect(aiSection?.items.length).toBeGreaterThan(0)
+    for (const item of aiSection!.items) {
+      expect(item.platforms, item.question).toEqual(['web'])
+    }
+  })
 })

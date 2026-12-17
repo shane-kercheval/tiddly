@@ -45,6 +45,13 @@ display (via GET /consent/versions) and nothing else.
 # =============================================================================
 
 # Update these when policies change
+# 2026-12-17: both documents cover the iOS app, Sign in with Apple, Firebase
+# Analytics, account-deletion timing, and the support address. The privacy
+# policy also covers legal retention, database backups, server logs, Trash
+# retention, and browser-stored AI key wording.
+# The app's opt-in analytics is an ordinary change, covered by email notice
+# to existing users.
+#
 # 2026-08-01: factual reconciliation of both documents against the shipped
 # product (consent-simplification M0). Both had described Tiddly as
 # bookmark-only and the AI features as "not yet implemented" while five /ai/*
@@ -60,5 +67,5 @@ display (via GET /consent/versions) and nothing else.
 # 2026-07-31: both documents' identity-processor disclosures changed from
 # Auth0 to Clerk (M6b decommission) — a substantive third-party-processor
 # change, so both versions advance and every user re-consents once.
-PRIVACY_POLICY_VERSION = "2026-08-01"
-TERMS_OF_SERVICE_VERSION = "2026-08-01"
+PRIVACY_POLICY_VERSION = "2026-12-17"
+TERMS_OF_SERVICE_VERSION = "2026-12-17"
