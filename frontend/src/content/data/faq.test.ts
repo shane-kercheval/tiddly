@@ -60,4 +60,19 @@ describe('FAQ platform applicability', () => {
       expect(item.platforms, item.question).toEqual(['web'])
     }
   })
+
+  // The iOS app's App Review notes say the app has no AI feature, so it must not show the MCP setup questions.
+  it.each([
+    'What is MCP integration?',
+    'Can I connect Claude or ChatGPT to Tiddly?',
+    'Which MCP clients are supported?',
+    'Why are there two MCP servers?',
+    'What can AI agents do with my content?',
+    'What are Skills?',
+    'Do I need separate tokens for each MCP server?',
+  ])('tags "%s" for the web only', (question) => {
+    const item = FAQ_SECTIONS.flatMap((section) => section.items).find((i) => i.question === question)
+    expect(item, question).toBeDefined()
+    expect(item!.platforms).toEqual(['web'])
+  })
 })
