@@ -9,9 +9,13 @@
  */
 import faqData from './faq.json'
 
+const PLATFORMS = ['web', 'ios'] as const
+type Platform = typeof PLATFORMS[number]
+
 export interface FaqItem {
   question: string
   answer: string
+  platforms?: Platform[]
 }
 
 export interface FaqSection {
@@ -42,7 +46,16 @@ export function validateFaq(data: unknown): FaqSection[] {
       if (typeof item.answer !== 'string' || item.answer.length === 0) {
         throw new Error(`faq.json "${section.section}" item ${itemIndex} is missing an answer.`)
       }
-      return { question: item.question, answer: item.answer }
+      const validatedItem: FaqItem = { question: item.question, answer: item.answer }
+      if (item.platforms !== undefined) {
+        if (!Array.isArray(item.platforms) || item.platforms.length === 0 ||
+          !item.platforms.every((platform) => PLATFORMS.includes(platform)) ||
+          new Set(item.platforms).size !== item.platforms.length) {
+          throw new Error(`faq.json "${section.section}" item ${itemIndex} has invalid platforms.`)
+        }
+        validatedItem.platforms = item.platforms
+      }
+      return validatedItem
     })
     return { section: section.section, items }
   })

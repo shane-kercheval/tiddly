@@ -128,6 +128,7 @@ export const SETTINGS_ROUTES: SettingsRoute[] = [
     icon: <HelpIcon className="h-4 w-4" />,
     searchText:
       'faq frequently asked questions help contact support email report a shared page troubleshooting how does '
+      + 'delete account ios iphone mobile clear this phone sign out '
       + 'clicking content list bookmarks notes prompts filter collection sidebar '
       + 'tags rename delete inactive archive trash difference version history '
       + 'restore retention plan free pro relationships content limit storage '

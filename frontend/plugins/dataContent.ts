@@ -42,7 +42,7 @@ const FILE_ENTRIES: FileDataEntry[] = [
   },
   {
     name: 'faq.json',
-    description: 'Frequently asked questions, grouped by section; each item is a question and a markdown answer.',
+    description: 'Frequently asked questions grouped by section. Each item has a question, a markdown answer, and an optional platforms array (web or ios); an absent array means it applies to all platforms.',
   },
   {
     name: 'known-issues.json',

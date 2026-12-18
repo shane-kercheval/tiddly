@@ -185,7 +185,7 @@ function SignedInDeleteAccountPage(): ReactNode {
           <li>Your sign-in (email, password, and any connected Google or Apple sign-in), managed by our authentication provider, Clerk</li>
         </ul>
         <p>
-          Your account is deleted immediately and cannot be restored. Remaining data is removed within 30 days.{' '}
+          Your Clerk sign-in is deleted immediately and your account cannot be restored. Our servers begin removing the remaining account data when Clerk notifies them and complete removal from our live systems within 30 days, subject to the exceptions in the Privacy Policy. We review recorded deletion delivery failures weekly and complete failed deletions by hand.{' '}
           {busy
             ? <a role="link" aria-disabled="true" className="font-medium text-gray-500">{POLICY_LABEL}</a>
             : <Link to="/privacy" className="font-medium text-blue-800 underline">{POLICY_LABEL}</Link>}

@@ -4,7 +4,12 @@
     "items": [
       {
         "question": "How do I delete my account?",
-        "answer": "In Settings, open **Account** and choose **Delete account**, or open the [Delete account page](/app/delete-account) directly. Your account is deleted immediately and cannot be restored. Remaining data is removed within 30 days. Deleting your account removes your sign-in, bookmarks, notes, and prompt templates, including archived items and items in Trash. It also removes your tags, saved filters, collections, version history, and links between items. Personal access tokens and public share links stop working. Connected AI apps and the `tiddly` CLI lose access to your account."
+        "platforms": ["web"],
+        "answer": "In Settings, open **Account** and choose **Delete account**, or open the [Delete account page](/app/delete-account) directly. Your Clerk sign-in is deleted immediately and your account cannot be restored. Our servers begin removing the remaining account data when Clerk notifies them and complete removal from our live systems within 30 days, subject to the exceptions in the [Privacy Policy](/privacy). We review recorded deletion delivery failures weekly and complete failed deletions by hand. Server-side deletion removes your bookmarks, notes, and prompt templates, including archived items and items in Trash. It also removes your tags, saved filters, collections, version history, and links between items. Personal access tokens and public share links stop working when our servers finish deletion. Connected AI apps and the `tiddly` CLI lose access to your account."
+      },
+      {
+        "question": "How do I delete my account from the iOS app?",
+        "answer": "In the App Store version of Tiddly, open **Account** in Settings, tap **Delete Account**, and confirm. This opens the [Delete account page](https://tiddly.me/app/delete-account) in your phone's default browser. Sign in if prompted and check that the page shows the account you want to delete. Type **DELETE** and tap **Delete account**. After successful deletion in the browser, return to the app and tap **Clear this phone and sign out** to remove the account's local data from your phone. If the app still shows you as signed in, use **Log Out**. Your Clerk sign-in is deleted immediately and your account cannot be restored. Our servers begin removing the remaining account data when Clerk notifies them and complete removal from our live systems within 30 days, subject to the exceptions in the [Privacy Policy](https://tiddly.me/privacy). We review recorded deletion delivery failures weekly and complete failed deletions by hand."
       }
     ]
   },
@@ -13,10 +18,12 @@
     "items": [
       {
         "question": "What happens when I click on an item in the content list?",
+        "platforms": ["web"],
         "answer": "**Bookmarks:** Clicking the title or URL opens the bookmark in a new browser tab. To edit a bookmark, click the pencil icon that appears on hover.\n\n**Notes & Prompts:** Clicking anywhere on the row opens the item for viewing and editing."
       },
       {
         "question": "Why do bookmarks behave differently from notes and prompts?",
+        "platforms": ["web"],
         "answer": "The behavior is intentionally different to match user intent. When you click a bookmark, you most likely want to visit that website. When you click a note or prompt, you most likely want to read or edit the content. The edit icon on bookmarks provides explicit access to edit mode when needed."
       }
     ]
@@ -42,6 +49,7 @@
       },
       {
         "question": "How do I reorder items in the sidebar?",
+        "platforms": ["web"],
         "answer": "Hover over any filter or collection to reveal the drag handle (grip icon) on the right side. Click and drag to reorder items. You can rearrange filters, collections, and even the built-in items like \"All Content\"."
       },
       {
@@ -67,11 +75,11 @@
       },
       {
         "question": "What happens when I delete a tag?",
-        "answer": "Deleting a tag removes it from all bookmarks, notes, and prompts. The content itself is not deleted—only the tag association is removed. If a filter depends on that tag, those items will no longer appear in that filter."
+        "answer": "Deleting a tag removes it from all bookmarks, notes, and prompts. The content itself stays in your account. If a filter uses the tag, remove the reference from the filter before deleting the tag."
       },
       {
         "question": "What are inactive tags?",
-        "answer": "Inactive tags are tags that exist but aren't used by any active content. This can happen when you delete or archive all items with a particular tag, or when you remove a tag from all items. You can delete inactive tags to clean up your tag list."
+        "answer": "Inactive tags have no active content and are unused by saved filters. Archived and deleted items are excluded from the content count. You can delete inactive tags to clean up your tag list."
       }
     ]
   },
@@ -84,11 +92,11 @@
       },
       {
         "question": "Can I restore deleted content?",
-        "answer": "Yes. Deleted items go to the Trash where you can restore them. Currently, items remain in the Trash until you manually permanently delete them. In a future update, items in Trash will be automatically permanently deleted after 30 days."
+        "answer": "Yes. Deleted items go to the Trash where you can restore them until they are permanently deleted. Our daily cleanup removes items that have been in the Trash for more than 30 days, or you can permanently delete them sooner."
       },
       {
         "question": "Do archived items count toward tag counts?",
-        "answer": "No. Tag counts shown in the Tags settings page only count active (non-archived, non-deleted) content. This is why you might see \"inactive tags\" - tags that exist only on archived or deleted items."
+        "answer": "No. The content count includes only active (non-archived, non-deleted) items. Filters that reference the tag are counted separately. A tag is inactive only if both counts are zero."
       }
     ]
   },
@@ -97,15 +105,16 @@
     "items": [
       {
         "question": "How long is version history kept?",
-        "answer": "Version history retention and the maximum number of versions kept per item depend on your plan — see the [Pricing](/pricing) page for the limits on each tier. Older versions beyond the limit are automatically cleaned up."
+        "platforms": ["web"],
+        "answer": "Version history retention and the maximum number of versions kept per item depend on your plan. See the [Pricing](/pricing) page for the limits on each tier. Daily cleanup removes older versions beyond the retention period while keeping the latest version of each item. The version-count limit is checked every tenth version."
       },
       {
         "question": "Can I see who or what made a change?",
-        "answer": "Yes. Each version records the source of the change (web UI, MCP Content Server, MCP Prompt Server, API) and the authentication method (web session or personal access token). For PAT-based changes, the token prefix is recorded so you can identify which token was used."
+        "answer": "Version history displays the reported client source and time of each change. The API also provides the authentication type and, for PAT-based changes, a partial token identifier."
       },
       {
         "question": "How do I restore a previous version?",
-        "answer": "Open an item, go to its history, and select the version you want to restore. Restoring rebuilds the full state including content, title, description, and tags. The restore itself is recorded as a new version, so you can always undo it."
+        "answer": "Open an item, go to its history, and select the version you want to restore. Restoring an available version creates a new version using its recorded content and metadata. Fields missing from older versions keep their current values, and renamed tags use their current names. A restore may fail if, for example, the old bookmark URL or prompt name is already in use. Earlier versions remain available subject to your history retention limits."
       }
     ]
   },
@@ -123,6 +132,7 @@
     "items": [
       {
         "question": "How much content can I store?",
+        "platforms": ["web"],
         "answer": "How many bookmarks, notes, and prompts you can store — and the maximum characters per item — depend on your plan. See the [Pricing](/pricing) page for the limits on each tier. Field limits are the same across plans: titles up to 200 characters, descriptions up to 1,000 characters, URLs up to 2,048 characters, and tag names up to 50 characters."
       }
     ]
@@ -132,15 +142,15 @@
     "items": [
       {
         "question": "What does search look through?",
-        "answer": "Search looks through titles, descriptions, URLs (for bookmarks), and the full content. For bookmarks, the page content is automatically extracted when you save the URL. For notes and prompts, your markdown content is searched."
+        "answer": "Online search looks through titles, descriptions, bookmark URLs and the content you've saved. Clients that support metadata extraction can retrieve page text from a bookmark's URL. For notes and prompts, your markdown content is searched. Offline search in the iOS app looks through titles, descriptions, tags and saved content. It uses a bookmark's URL as its searchable title only when the bookmark has no title."
       },
       {
         "question": "Can I combine search with filters?",
-        "answer": "Yes. You can search while viewing a specific filter (which narrows by tags), and the search will only look within items matching that filter's criteria. You can also add tag filters directly to your search."
+        "answer": "On the web, you can search within a saved filter and add tag filters directly to your search. On iOS, you can narrow search by content type."
       },
       {
         "question": "Does search support operators?",
-        "answer": "Yes. Search uses PostgreSQL full-text search which supports several operators:\n\n- `\"exact phrase\"` — match an exact phrase\n- `-word` — exclude results containing a word\n- `OR` — match either term (e.g., `python OR javascript`)\n\nSearch also includes substring matching, so partial words and code symbols (like \"auth\" matching \"authentication\") work automatically."
+        "answer": "Online search uses PostgreSQL full-text search, which supports several operators:\n\n- `\"exact phrase\"` matches an exact phrase\n- `-word` excludes results containing a word in the full-text part of online search\n- `OR` matches either term (e.g., `python OR javascript`)\n\nOnline search also includes substring matching, so partial words and code symbols (like \"auth\" matching \"authentication\") work automatically. Literal substring matches use your query as written, so they can still return results containing an excluded word. When the iOS app searches locally, such as when offline, it uses case-insensitive substring matching without interpreting these operators."
       }
     ]
   },
@@ -149,15 +159,18 @@
     "items": [
       {
         "question": "What are AI suggestions?",
+        "platforms": ["web"],
         "answer": "Pro accounts get AI-powered suggestions to help organize content. Tag and relationship suggestions appear automatically when you open the tag or linked content input. Title, description, and argument suggestions are triggered by clicking the sparkle icon next to the field. See [AI Features](/docs/features/ai) for full details."
       },
       {
         "question": "Can I use my own API key?",
+        "platforms": ["web"],
         "answer": "Yes. In Settings → AI Configuration, you can add your own API key and select a model from any supported provider (OpenAI, Anthropic, Google). This gives you higher rate limits and the ability to use more powerful models for suggestions.\n\nThe model override currently applies to all suggestion types (tags, relationships, metadata, arguments). Future AI features like text auto-complete and chat will have independent model overrides."
       },
       {
         "question": "Which tiers include AI features?",
-        "answer": "AI suggestions are available on the Pro tier. Free and Standard tiers do not include AI features. Pro includes 500 AI calls per day with platform-provided models, or 2,000 per day when using your own API key."
+        "platforms": ["web"],
+        "answer": "AI suggestions are available on the Pro tier. Free and Standard tiers do not include AI features. See the [Pricing](/pricing) page for daily AI call limits, including when using your own API key."
       }
     ]
   },
@@ -170,11 +183,11 @@
       },
       {
         "question": "Can I connect Claude or ChatGPT to Tiddly?",
-        "answer": "**Claude:** yes. Add Tiddly as a connector (Settings → Connectors): paste a Tiddly MCP server URL, sign in with your Tiddly account when the browser opens, and approve. Connectors sync across web, desktop, and mobile automatically.\n\n**ChatGPT:** yes. Add a custom MCP server (Settings → Plugins → Add): name it, choose Streamable HTTP, paste a Tiddly MCP server URL (leave the token blank), save, then click Authenticate and sign in when the browser opens. The approval screen identifies ChatGPT as \"Codex\" — that's expected.\n\nPer-app steps (including Claude Code and Codex) are in [AI Integration](/docs/ai)."
+        "answer": "Yes, if your AI app plan and workspace permissions support custom remote MCP connections. Both Claude and ChatGPT can connect to Tiddly through OAuth: add a custom connector using a Tiddly MCP server URL, sign in to Tiddly in the browser, and approve access. See [AI Integration](https://tiddly.me/docs/ai) on tiddly.me for the setup steps for each app, including Claude Code and Codex."
       },
       {
         "question": "Which MCP clients are supported?",
-        "answer": "Any MCP-compatible client works. Apps with connector support (Claude, ChatGPT, Claude Code, Codex) can connect via OAuth — see [AI Integration](/docs/ai). Other tools connect with a token via the CLI (`tiddly mcp configure`); the authoritative list and setup for both paths is Settings → AI Integration."
+        "answer": "Tiddly supports clients that can connect to its remote MCP servers using Streamable HTTP and OAuth or a bearer token. Availability depends on the client, your plan and workspace permissions. See the **AI Integration** settings on tiddly.me for supported setup methods, including OAuth and the CLI token setup (`tiddly mcp configure`)."
       },
       {
         "question": "Why are there two MCP servers?",
@@ -182,11 +195,11 @@
       },
       {
         "question": "What can AI agents do with my content?",
-        "answer": "**Content Server tools:** Search bookmarks and notes by text or tags, get full details of specific items, create new bookmarks (with auto-fetched metadata) and notes, and list all your tags.\n\n**Prompt Server tools:** List available prompts, use prompts with variable substitution, and create new prompt templates."
+        "answer": "**Content Server tools:** Search bookmarks and notes by text or tags, get full details of specific items, create new bookmarks and notes, and list all your tags.\n\n**Prompt Server tools:** List available prompts, use prompts with variable substitution, and create new prompt templates."
       },
       {
         "question": "What are Skills?",
-        "answer": "Skills are an alternative way to use your prompts with AI assistants. Instead of connecting via MCP, you export your prompts as SKILL.md files and install them directly into your AI client. Skills follow the [Agent Skills Standard](https://agentskills.io/).\n\nSupported clients: Claude Code, Claude Desktop, Codex, and any tool supporting the Agent Skills standard. Set up skills export in Settings → AI Integration."
+        "answer": "Skills are an alternative way to use your prompts with AI assistants. Instead of connecting via MCP, you export your prompts as SKILL.md files and install them directly into your AI client. Skills follow the [Agent Skills Standard](https://agentskills.io/).\n\nSupported clients: Claude Code, Claude Desktop, Codex, and any tool supporting the Agent Skills standard. Set up skills export in **AI Integration** in Settings on tiddly.me."
       },
       {
         "question": "What are prompt templates with variables?",
@@ -198,11 +211,11 @@
       },
       {
         "question": "How do I keep my PAT secure?",
-        "answer": "Treat PATs like passwords. Never share them, commit them to version control, or expose them in client-side code. Store them in environment variables or a secret manager.\n\nIf you suspect a token has been exposed, delete it immediately in Settings → Tokens and create a new one."
+        "answer": "Treat PATs like passwords. Never share them, commit them to version control, or expose them in client-side code. Store them in environment variables or a secret manager.\n\nIf you suspect a token has been exposed, delete it immediately in **Tokens** in Settings on tiddly.me and create a new one."
       },
       {
         "question": "Do I need separate tokens for each MCP server?",
-        "answer": "This applies to the CLI/token setup path (OAuth connections manage their own access per app). It's not required, but recommended if you enable both servers: separate tokens let you revoke access to one server without affecting the other, and make it easier to track usage. `tiddly mcp configure` does this automatically."
+        "answer": "This applies to the CLI/token setup path (OAuth connections manage their own access per app). Separate tokens let you revoke access to one server without affecting the other. When you are signed in to the CLI through OAuth, `tiddly mcp configure` creates or reuses dedicated tokens for each server. If you authenticate the CLI with a PAT, including through a flag or environment variable, it reuses that token for both servers."
       }
     ]
   },

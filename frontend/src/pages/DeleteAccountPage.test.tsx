@@ -1493,6 +1493,7 @@ describe('DeleteAccountPage', () => {
     render(memoryTree())
     expect(screen.getByText('alice@example.com')).toBeInTheDocument()
     expect(screen.getByText('Sign-in method: Google, Email and password')).toBeInTheDocument()
+    expect(screen.getByText(/Your Clerk sign-in is deleted immediately and your account cannot be restored\. Our servers begin removing the remaining account data when Clerk notifies them and complete removal from our live systems within 30 days, subject to the exceptions in the Privacy Policy\. We review recorded deletion delivery failures weekly and complete failed deletions by hand\./)).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Apple Support instructions' }))
       .toHaveAttribute('href', 'https://support.apple.com/en-us/102571')
     expect(screen.getByRole('link', { name: 'See the Data Retention section of the Privacy Policy.' }))
