@@ -179,26 +179,32 @@
     "items": [
       {
         "question": "What is MCP integration?",
+        "platforms": ["web"],
         "answer": "MCP (Model Context Protocol) is an open standard that allows AI assistants to securely access external tools and data. Once configured, you can ask AI agents to search your bookmarks, create notes, use your prompt templates, and more—all through natural language."
       },
       {
         "question": "Can I connect Claude or ChatGPT to Tiddly?",
+        "platforms": ["web"],
         "answer": "Yes, if your AI app plan and workspace permissions support custom remote MCP connections. Both Claude and ChatGPT can connect to Tiddly through OAuth: add a custom connector using a Tiddly MCP server URL, sign in to Tiddly in the browser, and approve access. See [AI Integration](https://tiddly.me/docs/ai) on tiddly.me for the setup steps for each app, including Claude Code and Codex."
       },
       {
         "question": "Which MCP clients are supported?",
+        "platforms": ["web"],
         "answer": "Tiddly supports clients that can connect to its remote MCP servers using Streamable HTTP and OAuth or a bearer token. Availability depends on the client, your plan and workspace permissions. See the **AI Integration** settings on tiddly.me for supported setup methods, including OAuth and the CLI token setup (`tiddly mcp configure`)."
       },
       {
         "question": "Why are there two MCP servers?",
+        "platforms": ["web"],
         "answer": "**Content Server:** Lets AI agents interact with your data—searching, creating, and managing your bookmarks and notes.\n\n**Prompt Server:** Provides AI agents with your reusable prompt templates. Agents can use your saved prompts and create new ones.\n\nThey serve different purposes, so you can enable one or both based on your needs."
       },
       {
         "question": "What can AI agents do with my content?",
+        "platforms": ["web"],
         "answer": "**Content Server tools:** Search bookmarks and notes by text or tags, get full details of specific items, create new bookmarks and notes, and list all your tags.\n\n**Prompt Server tools:** List available prompts, use prompts with variable substitution, and create new prompt templates."
       },
       {
         "question": "What are Skills?",
+        "platforms": ["web"],
         "answer": "Skills are an alternative way to use your prompts with AI assistants. Instead of connecting via MCP, you export your prompts as SKILL.md files and install them directly into your AI client. Skills follow the [Agent Skills Standard](https://agentskills.io/).\n\nSupported clients: Claude Code, Claude Desktop, Codex, and any tool supporting the Agent Skills standard. Set up skills export in **AI Integration** in Settings on tiddly.me."
       },
       {
@@ -215,6 +221,7 @@
       },
       {
         "question": "Do I need separate tokens for each MCP server?",
+        "platforms": ["web"],
         "answer": "This applies to the CLI/token setup path (OAuth connections manage their own access per app). Separate tokens let you revoke access to one server without affecting the other. When you are signed in to the CLI through OAuth, `tiddly mcp configure` creates or reuses dedicated tokens for each server. If you authenticate the CLI with a PAT, including through a flag or environment variable, it reuses that token for both servers."
       }
     ]
