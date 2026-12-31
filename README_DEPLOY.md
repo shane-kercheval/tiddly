@@ -438,6 +438,7 @@ Both instances must have the following configuration.
 - **Session clock skew** (`session.allowed_clock_skew`): 5s (default) — the backend independently applies `leeway=5` in its own verification; the two are set to match.
 - **Sign-up mode** (`auth_access_control.sign_up_mode`): `public` on production since the M6a cutover reopened sign-ups (2026-07-15); it was `restricted` from instance activation until the cutover reconciled the user import. (Dev stays `public`.)
 - **Blocklist.** `auth_access_control.blocklist_enabled` stays off at launch. Once Shane approves enabling it in production, update the production setting only through `clerk config patch --instance prod` scoped to that field. Verify the setting with `clerk config pull --instance prod` afterward. For the procedure, see [Blocklist for repeat abuse](docs/runbooks/share-takedown.md#blocklist-for-repeat-abuse).
+- **Device Trust** (`auth_password.device_trust.enabled`): on. Clerk emails a code when someone signs in with a password on a new device. Leave it on during App Review: the demo accounts skip the code through Clerk's App review account setting. See [Take the iOS app through App Review](docs/runbooks/app-review.md).
 - **MFA and passkeys**: off (deferred with the Pro-plan decision; see the migration plan's adoption register).
 
 #### 6d. Google social connection (production credentials)
