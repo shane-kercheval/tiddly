@@ -1,8 +1,8 @@
 # Tiddly iOS 1.0 release plan: the website, backend, policy, Clerk and operator work
 
-**Status** (as of 2026-12-31)
+**Status** (as of 2027-01-01)
 
-The web side of the release is done except the launch surfaces (M7). The app is on its new identifiers and Jeremy has the signing material. The rest waits on his first TestFlight upload.
+The web side of the release is done except the launch surfaces (M7). The app is on its new identifiers, Jeremy has the signing material, and the App Review demo accounts exist. The rest waits on his first TestFlight upload.
 
 **Done**
 - Account deletion also removes the account's AI usage rows, PR #180 (M2).
@@ -21,15 +21,16 @@ The web side of the release is done except the launch surfaces (M7). The app is 
 - Jeremy has App Store Connect access (O1 step 3). Shane has access to the app's Firebase project and its Google Analytics account.
 - Railway's Data Processing Addendum is signed, and Google Analytics' data processing terms are accepted (order of operations step 7).
 - Runbooks for App Review and for the steps after Apple approves the app, PR #190 (M8).
+- Two demo accounts for App Review exist on production with sample content and Clerk's App review account setting. Both sign in on the web with the password only, and Jeremy has the logins (O6, O7).
 
 **Waiting on the iOS team**
 - The first TestFlight upload under `me.tiddly.ios` (O2b step 7), and a build running on his devices. They unblock the native sign-up checks (O4 step 5, O5 step 5) and the deletion check on a device (O8 part A).
-- Release gates 1 to 11, each open until Jeremy confirms or ships it (release gates).
+- Release gates 1 to 10, each open until Jeremy confirms or ships it (release gates). The change for gate 11 is merged, and Jeremy confirms it on the release archive.
+- A sign-in with a demo account on a fresh install of the app (O7).
 
 **Waiting on Shane**
 - Launch surfaces: decide whether `/docs/ios` and the FAQ entry "Is there an iOS app?" say "coming soon" until the app is live (M7).
 - EU trader status in App Store Connect, required before submission (O1 step 4).
-- The two demo accounts for App Review, with App review account turned on for each, before submission (O6, O7).
 - Keep production on Clerk's free plan, which has no blocklist or user bans, until a repeat abuser appears: confirm or reject (W4).
 
 Jeremy builds the iOS app and submits it to the US App Store. This plan covers our side and was first written on 2026-11-08 against commit `2070791`.
@@ -754,11 +755,15 @@ Done when: the connection was enabled by the procedure in `README_DEPLOY.md` (st
 
 Done when: both accounts sign in on the web and in a TestFlight build, and the content shown is the sample data.
 
+Done on 2027-01-01 except the sign-in in a TestFlight build. Both accounts exist on production with the sample content, each signed in on the web, and Jeremy received the logins through the operator's password manager.
+
 ### O7. The demo accounts' exemption from Device Trust
 
 Per the M8 runbook. In the production Clerk dashboard, turn on App review account for both demo accounts and leave it on. A recreated account is a new Clerk user, so it needs the setting again. Device Trust itself stays on.
 
 Done when: both demo accounts sign in from a fresh browser session and a clean native install without the operator opening their inboxes, and one of them has been deleted through the Delete account page with only its password.
+
+Done on the web. App review account is on for both accounts (set through Clerk's Backend API on 2026-12-31). Each account then signed in with the password only, in a browser that held no session for it. On 2027-01-01 one account was deleted through the Delete account page, which asked for nothing the reviewer lacks, and was recreated with the same login, the setting and the sample content. Open: the sign-in on a clean native install, which Jeremy was asked to run on 2027-01-01.
 
 ### O8. Test deletion end to end
 
@@ -846,7 +851,7 @@ Submission depends on this work in the app. It is the iOS team's, not a mileston
 8. **The policy's statements about the App Store build are true of the build that is submitted.** The policy now says of that build: analytics is off until the user agrees at first launch; a Settings toggle stops collection and clears the local analytics data; it has no Crashlytics; it has no AI suggestions; and an account is deleted through the browser, after which the user taps "Clear this phone and sign out". Jeremy confirms each before submission. Gates 1 and 5 cover the first three.
 9. **The app hides FAQ entries whose `platforms` excludes `ios`.** The field has been live since 2026-12-17, and sixteen entries are tagged for the web only (M6).
 10. **Guideline 1.2 and the public share links.** Apple's guideline 1.2 expects apps with user-generated content to offer a way to report content and block abusive users, and Tiddly's public share links are user-generated content (D6, known limitations).
-11. **The Release build leaves out the debug sample data.** The nine JSON files of the debug API mock are in the app target, and no Release setting excludes them (the orchestrator's reading of the app's project file, 2026-12-30).
+11. **The Release build leaves out the debug sample data.** The nine JSON files of the debug API mock are in the app target, and no Release setting excludes them (the orchestrator's reading of the app's project file, 2026-12-30). The iOS team merged a Release exclusion for the nine files on 2027-01-01. Jeremy confirms it on the release archive.
 
 Also the iOS team's, and confirmed in the same runbook step because our steps rest on them: the FAQ is filtered on `platforms` and "Last Updated" comes from `GET /consent/versions` (M6); Delete Account opens the deletion URL in the phone's default browser (D13, O8); Pro, upgrade and AI UI are hidden and the final review notes meet the checks in M8 step 4; the Firebase app registration is redone for the new identifiers, which it has been since 2026-12-30 (O2b step 6).
 
@@ -854,7 +859,7 @@ Also the iOS team's, and confirmed in the same runbook step because our steps re
 
 Replaces the checklist's order. The policy no longer waits for TestFlight.
 
-1. **Now, as of 2026-12-31.** The Status at the top lists what is done and who each open item waits on. Two things move the release: Jeremy's first TestFlight upload under the new bundle ID (O2b step 7), and a build on his devices for the native sign-up checks (step 3). Whether he has tested the app's Delete Account flow against production is not known.
+1. **Now, as of 2027-01-01.** The Status at the top lists what is done and who each open item waits on. Two things move the release: Jeremy's first TestFlight upload under the new bundle ID (O2b step 7), and a build on his devices for the native sign-up checks (step 3). Whether he has tested the app's Delete Account flow against production is not known.
 2. **The Apple setup and the web side of Sign in with Apple.** Done on 2026-12-17: O1 except the EU trader declaration, O2a, O3b, O4 except its step 5, M5, and O5 except its step 5. The native sign-ups that remain are in step 3.
 3. **The app on its new bundle ID.** O2b is done except the first TestFlight upload (its step 7). Then the native sign-up checks: O4 step 5 on dev, then O5 step 5 on production (E6). Before the release candidate is cut, Jeremy also runs the `If-None-Match` capture (release gate 6). Testers sync before installing the release candidate: the new bundle ID is a separate app, so unsynced local edits in the old one do not carry over.
 4. **Deletion.** M4 merged on 2026-12-09, after M3 and M2, and its real check included the one run in Safari on an iPhone (D15). The merge deployed the page, and Shane told the iOS team on 2026-12-09 that it is live at its production URL and that they can test the app's Delete Account flow against production (the orchestrator posted the message for him, with his approval). Whether Jeremy has tested against production since then is not known. O8 part B was run in part by script on 2026-12-09, when two throwaway accounts were deleted through the page on production. Shane decided the same day to skip its runs on a phone browser with the email and Google accounts, its second sign-up through Clerk's form and its database reads (O8 part B gives the reasons). Its Apple path, which is O5's Hide My Email deletion, was run on 2026-12-17: in Safari on an iPhone, Shane deleted the production test account from O5 step 4 through the Delete account page, signed up again with the same Apple Account, and deleted that account too. That completes O8 part B. O8 part A on dev once a build runs on a device and O4 step 5 is done (step 3). Then O8 part A is repeated once against production with the release candidate. Both device runs are gates before submission (step 7).
@@ -863,7 +868,7 @@ Replaces the checklist's order. The policy no longer waits for TestFlight.
 7. **Submission.** O8 is done by its own done-when, which includes both device runs of part A. O6 (demo accounts). The EU trader status is declared (O1 step 4), because Apple asks for it before a new app can be submitted. The two data processing agreements the policy rests on are in place: Shane signed Railway's Data Processing Addendum on 2026-12-30, and Jeremy accepted Google Analytics' data processing terms (answered by the iOS team on 2026-12-21). The M8 runbook: the iOS team's release gates confirmed with Jeremy, then the wording check. O7 (the demo accounts' exemption). Jeremy submits with the review notes and releases manually after approval.
 8. **After approval.** O10.
 
-Parallel tracks: our steps and the iOS team's build and TestFlight work run side by side. The remaining hand-offs are the first upload (O2b step 7), the native sign-up checks (step 3), and the iOS team's gates and the demo accounts (step 7).
+Parallel tracks: our steps and the iOS team's build and TestFlight work run side by side. The remaining hand-offs are the first upload (O2b step 7), the native sign-up checks (step 3), and the iOS team's gates (step 7).
 
 ## Known limitations, recorded deliberately
 
